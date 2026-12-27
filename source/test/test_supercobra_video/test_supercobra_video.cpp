@@ -11,10 +11,15 @@
 #define ENABLE_SUPERCOBRA
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
 #include "../../src/machines/mappedZ80.cpp"
+#define private public  // the probe reads the visible bullets
+#include "../../src/machines/galaxianboard/galaxian_board.cpp"
+#undef private
+#include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/scramble/scramble.cpp"
 #include "../../src/machines/supercobra/supercobra.cpp"
 #endif

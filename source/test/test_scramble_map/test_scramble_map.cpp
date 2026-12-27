@@ -18,12 +18,15 @@
 #define ENABLE_AMIDAR
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#include "../../src/machines/galaxianboard/galaxian_board.cpp"
+#include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/scramble/scramble.cpp"
 #include "../../src/machines/supercobra/supercobra.cpp"
 #include "../../src/machines/turtles/turtles.cpp"
@@ -158,6 +161,20 @@ static void test_amidar(void) {
   check<amidar>("amidar", 12000, true, 0xb354c1ca);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells
+static void test_frames(void) {
+  boot<scramble>();
+  checkFrames("scramble", machine, frame_buffer, keys, 0xde66759f);
+  boot<supercobra>();
+  checkFrames("supercobra", machine, frame_buffer, keys, 0x42530c04);
+  boot<turtles>();
+  checkFrames("turtles", machine, frame_buffer, keys, 0xeee8ca51);
+  boot<amidar>();
+  checkFrames("amidar", machine, frame_buffer, keys, 0xdf9310b0);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -182,6 +199,7 @@ int main(int, char **) {
   RUN_TEST(test_supercobra);
   RUN_TEST(test_turtles);
   RUN_TEST(test_amidar);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

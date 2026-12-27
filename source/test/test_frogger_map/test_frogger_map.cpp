@@ -15,12 +15,15 @@
 #define ENABLE_ANTEATER
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#include "../../src/machines/galaxianboard/galaxian_board.cpp"
+#include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/frogger/frogger.cpp"
 #include "../../src/machines/anteater/anteater.cpp"
 #undef private
@@ -143,6 +146,16 @@ static void test_anteater(void) {
   check<anteater>("anteater", 12000, true, 0xd304477d);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells
+static void test_frames(void) {
+  boot<frogger>();
+  checkFrames("frogger", machine, frame_buffer, keys, 0xa298cc54);
+  boot<anteater>();
+  checkFrames("anteater", machine, frame_buffer, keys, 0xe2d0ce39);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -161,6 +174,7 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_frogger);
   RUN_TEST(test_anteater);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

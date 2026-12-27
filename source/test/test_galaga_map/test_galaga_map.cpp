@@ -12,6 +12,7 @@
 #define ENABLE_GALAGA
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/namco_wsg.cpp"
 #include "../../src/cpus/mb88xx/mb88xx.cpp"
@@ -137,6 +138,14 @@ static void test_galaga(void) {
   check<galaga>("galaga", 12000, true, 0x2c2e2695);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the shared blit code
+static void test_frames(void) {
+  boot<galaga>();
+  checkFrames("galaga", machine, frame_buffer, keys, 0x3b5049f5);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -152,6 +161,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_galaga);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

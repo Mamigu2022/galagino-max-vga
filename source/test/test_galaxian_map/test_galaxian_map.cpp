@@ -12,12 +12,15 @@
 #define ENABLE_GALAXIAN
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/machines/galaxian/galaxian_sound.cpp"
 #include "../../src/machines/tileaddr.cpp"
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#include "../../src/machines/galaxianboard/galaxian_board.cpp"
+#include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/galaxian/galaxian.cpp"
 #undef private
 #undef protected
@@ -155,6 +158,14 @@ static void test_galaxian(void) {
   check<galaxian>("galaxian", nullptr, 12000, true, 0xca4f3316);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells
+static void test_frames(void) {
+  boot<galaxian>(nullptr);
+  checkFrames("galaxian", machine, frame_buffer, keys, 0x84522956);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -170,6 +181,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_galaxian);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

@@ -10,7 +10,6 @@
 #include "scramble_spritemap.h"
 #include "scramble_tilemap.h"
 #include "scramble_cmap.h"
-#include "../../emulation/spriteflip.h"
 
 scramble::scramble()
   : scramble_audio_rom(scramble_audio_rom_blob),
@@ -19,7 +18,7 @@ scramble::scramble()
     scramble_tilemap(scramble_tilemap_blob) {}
 
 void scramble::start() {
-  stars_init();
+  stars.init();
   ignoreFireButton = 1;
 
   mapBoard(scramble_main_rom.data(), CPU1_ROM_SIZE, scramble_audio_rom.data(), cpu2_ram);
@@ -33,8 +32,8 @@ void scramble::start() {
   maps[0].mapWrite(VRAM_MIRROR, VRAM_MIRROR + CPU1_VRAM_SIZE - 1, video_ram);
 
   // rule D7: no first unpack after the emulation task started
-  scramble_tilemap.data();
-  scramble_spritemap.data();
+  setBoard({scramble_tilemap.data(), scramble_spritemap.data(), scramble_colormap, video.vram,
+            video.attr, COLOR_DIRECT, SCROLL_PLAIN});
 }
 
 void scramble::init(Input *input, unsigned short *framebuffer, sprite_S *spritebuffer, unsigned char *memorybuffer) {
@@ -345,139 +344,8 @@ void scramble::run_frame(void) {
 
 void scramble::prepare_frame(void) {
   vblank.read(video);
-  active_sprites = 0;
-
-  // Sprite data at sprite_ram (HW 0x5040), 4 bytes per sprite
-  // base[0]=Y  base[1]=code|flipx|flipy  base[2]=color  base[3]=X
-  for(int idx = 7; idx >= 0 && active_sprites < 128; idx--) {
-    const unsigned char *base = video.sprite + (idx << 2);
-
-    struct sprite_S spr;
-    spr.code = base[1] & 0x3f;
-    spr.flags = (base[1] >> 6) & 3;
-    spr.color = base[2] & 7;
-
-    // 90° rotation: raw base[0] maps directly to portrait X (same as Anteater/Frogger)
-    // MAME landscape sy = 240 - base[0], portrait x = base[0] - 16
-    spr.x = base[0] - 16;
-    spr.y = base[3] + 16;
-
-    if(base[3] && (spr.y > -16) && (spr.y < 288) && (spr.x > -16) && (spr.x < 224)) {
-      sprite[active_sprites++] = spr;
-    }
-  }
-
-  // Bullet data at bullet_ram (HW 0x5060), 4 bytes per bullet
-  // MAME format: base[1]=Y complement, base[3]=X position
-  // Bullet visible at MAME scanline = 255-base[1], MAME x = 255-base[3]
-  // 90° rotation: MAME scanline → galagino X, MAME x → galagino Y
-  // Indices 0-6 = enemy shells (white), index 7 = player missile (yellow)
-  bullet_active = 0;
-  for(int idx = 0; idx < 8; idx++) {
-    const unsigned char *bbase = video.bullet + (idx<<2);
-    // galagino X = must match tile scroll direction (ship uses scroll registers)
-    // The scroll shifts tiles RIGHT with increasing value.
-    // bbase[1] encodes the bullet's scanline position in the same direction as scroll.
-    bullet_x[idx] = bbase[1] - 16;
-    // galagino Y = MAME X position: (255 - bbase[3]) + 15 - 4 (bullet width adjust)
-    bullet_y[idx] = 264 - bbase[3];
-    if(bbase[1] && bbase[3] && bullet_x[idx] >= 0 && bullet_x[idx] < 224 &&
-       bullet_y[idx] > -4 && bullet_y[idx] < 288)
-      bullet_active |= (1 << idx);
-  }
-}
-
-void scramble::blit_tile(short row, char col) {
-  if((row < 2) || (row >= 34))
-    return;
-
-  unsigned short addr = tileaddr[row][col];
-  const unsigned short *tile = scramble_tilemap[video.vram[addr]];
-  int c = video.attr[2 * (addr & 31) + 1] & 7;
-  const unsigned short *colors = scramble_colormap[c];
-
-  unsigned short *ptr = frame_buffer + 8 * col;
-
-  for(char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix = *tile++;
-    for(char c = 0; c < 8; c++, pix >>= 2) {
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-      if(pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
-}
-
-// Render a tile with horizontal scroll offset (for player ship movement)
-void scramble::blit_tile_scroll(short row, signed char col, unsigned char scroll) {
-  if((row < 2) || (row >= 34))
-    return;
-
-  unsigned short addr;
-  unsigned short mask = 0xffff;
-  int sub = scroll & 0x07;
-
-  if(col >= 0) {
-    addr = tileaddr[row][col];
-    // shift tile selection by scroll/8 tiles (each tile = 32 bytes in VRAM)
-    addr = (addr + ((scroll & ~7) << 2)) & 1023;
-    // clip rightmost tile if partial
-    if((sub != 0) && (col == 27))
-      mask = 0xffff >> (2 * sub);
-  }
-  else {
-    // col == -1: partial tile at left edge
-    addr = tileaddr[row][0];
-    addr = (addr + 32 + ((scroll & ~7) << 2)) & 1023;
-    mask = 0xffff << (2 * (8 - sub));
-  }
-
-  const unsigned short *tile = scramble_tilemap[video.vram[addr]];
-  int c = video.attr[2 * (addr & 31) + 1] & 7;
-  const unsigned short *colors = scramble_colormap[c];
-  unsigned short *ptr = frame_buffer + 8 * col + sub;
-
-  for(char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix = *tile++ & mask;
-    for(char c = 0; c < 8; c++, pix >>= 2) {
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-      if(pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
-}
-
-void scramble::blit_sprite(short row, unsigned char s) {
-  SpriteRows2bpp spr(scramble_spritemap[sprite[s].code], sprite[s].flags & 3);
-  const unsigned short *colors = scramble_colormap[sprite[s].color];
-
-  unsigned long mask = 0xffffffff;
-  if(sprite[s].x < 0)        mask <<= -2 * sprite[s].x;
-  if(sprite[s].x > 224 - 16) mask >>= 2 * (sprite[s].x - (224 - 16));
-
-  short y_offset = sprite[s].y - 8 * row;
-
-  unsigned char lines2draw = 8;
-  if(y_offset < -8) lines2draw = 16 + y_offset;
-
-  unsigned short startline = 0;
-  if(y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
-  }
-
-  if(y_offset < 0) spr.skip(-y_offset);
-
-  unsigned short *ptr = frame_buffer + sprite[s].x + 224 * startline;
-
-  for(char r = 0; r < lines2draw; r++, ptr += (224 - 16)) {
-    unsigned long pix = spr.next() & mask;
-    for(char c = 0; c < 16; c++, pix >>= 2) {
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-      if(pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
+  scanSprites(video.sprite);
+  scanBullets(video.bullet, BULLET_Y);
 }
 
 void scramble::render_row(short row) {
@@ -495,100 +363,15 @@ void scramble::render_row(short row) {
         stars_index = 2 + ((stars_frame_counter / 60) % 4);
       }
     }
-
-    int row_top = 8 * row;
-    int row_bot = row_top + 8;
-    for(int i = 0; i < star_count; i++) {
-      if (stars[i].y >= row_top && stars[i].y < row_bot) {
-        if (stars[i].x >= 0 &&  stars[i].x < 224 && (i % stars_index) == 0) {
-          int fb_idx = (stars[i].y - row_top) * 224 + stars[i].x;
-          frame_buffer[fb_idx] = stars[i].color;
-        }
-      }
-    }
+    stars.drawEvery(rowStrip(row), stars_index);
   }
 
-  // Read scroll register for this portrait row (per-column scroll in MAME terms)
-  // ObjRAM even bytes at 0x5000+2*col → attribute_ram[2*(row-2)]
-  unsigned char scroll = video.attr[2 * (row - 2)];
-
-  if(scroll == 0) {
-    for(char col = 0; col < 28; col++)
-      blit_tile(row, col);
-  }
-  else {
-    // partial tile at left edge when sub-tile scroll active
-    if(scroll & 7)
-      blit_tile_scroll(row, -1, scroll);
-    for(char col = 0; col < 28; col++)
-      blit_tile_scroll(row, col, scroll);
-  }
-
-  for(unsigned char s = 0; s < active_sprites; s++) {
-    if((sprite[s].y < 8 * (row + 1)) && ((sprite[s].y + 16) > 8 * row))
-      blit_sprite(row, s);
-  }
+  drawTiles(row);
+  drawSprites(row);
 
   // Draw bullets as single yellow pixels (player missile is a single dot,
   // and the bullet-slot index can vary, so don't special-case index 7)
-  if(bullet_active) {
-    short row_top = 8 * row;
-    short row_bot = row_top + 8;
-    for(int b = 0; b < 8; b++) {
-      if(!(bullet_active & (1 << b))) continue;
-      short bx = bullet_x[b];
-      short by = bullet_y[b];
-      if(bx < 0 || bx >= 224) continue;
-      if(by < row_top || by >= row_bot) continue;
-      frame_buffer[(by - row_top) * 224 + bx] = 0xE0FF;  // yellow (byte-swapped)
-    }
-  }
-
-}
-
-void scramble::stars_init(void) {
-  // MAME algorithm: 17-bit LFSR, period 2^17-1 = 131071
-  // Stars visible when upper 8 bits == 0xFF and bit 0 == 0
-  // Color from bits 3-8 (6-bit, 64 colors)
-  static const unsigned char starmap[4] = { 0, 150, 200, 255 };
-
-  unsigned short star_color_lut[64];
-  for(int i = 0; i < 64; i++) {
-    unsigned char r = starmap[((i >> 4) & 2) | ((i >> 5) & 1)];
-    unsigned char g = starmap[((i >> 2) & 2) | ((i >> 3) & 1)];
-    unsigned char b = starmap[((i >> 0) & 2) | ((i >> 1) & 1)];
-    star_color_lut[i] = rgb_to_swapped565(r, g, b);
-  }
-
-  // Run the LFSR and collect visible stars
-  star_count = 0;
-  uint32_t shiftreg = 0;
-  for(int i = 0; i < 131071 && star_count < SCRAMBLE_MAX_STARS; i++) {
-    if((shiftreg & 0x1fe01) == 0x1fe00) {
-      int color_idx = (~shiftreg >> 3) & 0x3f;
-      int x = (i % 512) / 2;
-      int y = i / 512;
-
-      if((y ^ (x >> 3)) & 1) {
-        int gx = 255 - y;
-        int gy = x + 16;
-
-        if(gx >= 0 && gx < 224 && gy >= 16 && gy < 288) {
-          stars[star_count].x = gx;
-          stars[star_count].y = gy;
-          stars[star_count].color = star_color_lut[color_idx];
-          star_count++;
-        }
-      }
-    }
-    shiftreg = (shiftreg >> 1) | ((((shiftreg >> 12) ^ ~shiftreg) & 1) << 16);
-  }
-}
-
-// Convert 8-bit R,G,B to RGB565 byte-swapped for ESP32 SPI
-inline unsigned short scramble::rgb_to_swapped565(unsigned char r, unsigned char g, unsigned char b) {
-  unsigned short c = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
-  return (c >> 8) | (c << 8);  // byte-swap
+  drawBullets(row, DOTS);
 }
 
 const Logo &scramble::logo(void) {

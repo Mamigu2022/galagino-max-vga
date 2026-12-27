@@ -40,14 +40,6 @@ protected:
   unsigned char ioRead(unsigned short Addr) override;
   void ioWrite(unsigned short Addr, unsigned char Value) override;
 
-  void blit_tile(short row, char col) override;
-  void blit_sprite(short row, unsigned char s) override;
-  void blit_tile_scroll(short row, signed char col, short scroll);
-
-  virtual const unsigned short *tileRom(unsigned short addr) override;
-  virtual const unsigned short *colorRom(unsigned short addr) override;
-  virtual const uint32_t *spriteRom(unsigned char code) override;
-
 private:
   static const unsigned short AUDIO_RAM_OFFSET = 0x0d00;  // of the audio CPU's RAM in `memory`
 

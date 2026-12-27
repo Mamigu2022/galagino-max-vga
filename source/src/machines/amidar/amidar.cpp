@@ -7,7 +7,6 @@
 #include "amidar_spritemap.h"
 #include "amidar_tilemap.h"
 #include "amidar_cmap.h"
-#include "../../emulation/spriteflip.h"
 
 amidar::amidar()
   : amidar_audio_rom(amidar_audio_rom_blob),
@@ -19,15 +18,13 @@ amidar::amidar()
 // ioWrite(), run_frame(), prepare_frame(), render_row() inherited from turtles.
 // inZ80(), outZ80() inherited from scramble (AY-3-8910 identical wiring).
 
-// amidar has its own ROMs: replaces turtles::start()'s map.
+// amidar has its own ROMs and graphics
 void amidar::start(void) {
-  turtles::start();
-  mapBoard(amidar_main_rom.data(), CPU1_ROM_SIZE, amidar_audio_rom.data(), memory + CPU2_RAM_OFFSET);
-  mapRam();
+  startBoard(amidar_main_rom.data(), CPU1_ROM_SIZE, amidar_audio_rom.data());
 
   // rule D7: no first unpack after the emulation task started
-  amidar_tilemap.data();
-  amidar_spritemap.data();
+  setBoard({amidar_tilemap.data(), amidar_spritemap.data(), amidar_colormap,
+            memory + CPU1_VRAM_OFFSET, memory + CPU1_ATTR_OFFSET, COLOR_DIRECT, SCROLL_NONE});
 }
 
 // main CPU: RAM at 0x9800 and I/O; the audio CPU has nothing to read outside its map
@@ -84,55 +81,6 @@ unsigned char amidar::ioRead(unsigned short Addr) {
       return 0xFF;
   }
   return 0xFF;
-}
-
-void amidar::blit_tile(short row, char col) {
-  if ((row < 2) || (row >= 34)) return;
-
-  unsigned short addr = tileaddr[row][col];
-  const unsigned short *tile = amidar_tilemap[memory[CPU1_VRAM_OFFSET + addr]];
-  int c = memory[CPU1_ATTR_OFFSET + 2 * (addr & 31) + 1] & 7;
-  const unsigned short *colors = amidar_colormap[c];
-
-  unsigned short *ptr = frame_buffer + 8 * col;
-  for (char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix = *tile++;
-    for (char c = 0; c < 8; c++, pix >>= 2) {
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-      if (pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
-}
-
-void amidar::blit_sprite(short row, unsigned char s) {
-  SpriteRows2bpp spr(amidar_spritemap[sprite[s].code], sprite[s].flags & 3);
-  const unsigned short *colors = amidar_colormap[sprite[s].color];
-
-  unsigned long mask = 0xffffffff;
-  if (sprite[s].x < 0)        mask <<= -2 * sprite[s].x;
-  if (sprite[s].x > 224 - 16) mask >>= 2 * (sprite[s].x - (224 - 16));
-
-  short y_offset = sprite[s].y - 8 * row;
-  unsigned char lines2draw = 8;
-  if (y_offset < -8) lines2draw = 16 + y_offset;
-
-  unsigned short startline = 0;
-  if (y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
-  }
-  if (y_offset < 0) spr.skip(-y_offset);
-
-  unsigned short *ptr = frame_buffer + sprite[s].x + 224 * startline;
-  for (char r = 0; r < lines2draw; r++, ptr += (224 - 16)) {
-    unsigned long pix = spr.next() & mask;
-    for (char c = 0; c < 16; c++, pix >>= 2) {
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-      if (pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
 }
 
 const Logo &amidar::logo(void) {

@@ -12,12 +12,15 @@
 #define ENABLE_MOONCRESTA
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/machines/galaxian/galaxian_sound.cpp"
 #include "../../src/machines/tileaddr.cpp"
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#include "../../src/machines/galaxianboard/galaxian_board.cpp"
+#include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/mooncresta/mooncresta.cpp"
 #undef private
 #undef protected
@@ -157,6 +160,14 @@ static void test_mooncresta(void) {
   check<mooncresta>("mooncresta", nullptr, 12000, true, 0xc2676711);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells
+static void test_frames(void) {
+  boot<mooncresta>(nullptr);
+  checkFrames("mooncresta", machine, frame_buffer, keys, 0x37e28aea);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -172,6 +183,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_mooncresta);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

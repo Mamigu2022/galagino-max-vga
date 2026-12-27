@@ -7,7 +7,6 @@
 #include "anteater_tilemap.h"
 #include "anteater_spritemap.h"
 #include "anteater_cmap.h"
-#include "../../emulation/spriteflip.h"
 
 anteater::anteater()
   : anteater_rom_cpu1(anteater_rom_cpu1_blob),
@@ -33,8 +32,8 @@ void anteater::start(void) {
   selectCpu(0, maps[0]);
 
   // rule D7: no first unpack after the emulation task started
-  anteater_tilemap.data();
-  anteater_sprites.data();
+  setBoard({anteater_tilemap.data(), anteater_sprites.data(), anteater_colormap, memory + 0x0800,
+            memory + 0x0c00, COLOR_DIRECT, SCROLL_PLAIN});
 }
 
 // main CPU: I/O; the audio CPU has nothing to read outside its map
@@ -220,125 +219,6 @@ void anteater::prepare_frame(void) {
   }
 }
 
-// draw a single 8x8 tile
-void anteater::blit_tile(short row, char col) {
-  if((row < 2) || (row >= 34))
-    return;
-
-  unsigned short addr = tileaddr[row][col];
-  const unsigned short *tile = tileRom(memory[0x0800 + addr]);
-
-  // anteater has a very reduced color handling
-  int c = memory[0xc00 + 2 * (addr & 31) + 1] & 0x07;
-  const unsigned short *colors = colorRom(c);
-  
-  unsigned short *ptr = frame_buffer + 8*col;
-
-  // 8 pixel rows per tile
-  for(char r=0;r<8;r++,ptr+=(224-8)) {
-    unsigned short pix = *tile++;
-    // 8 pixel columns per tile
-    for(char c=0;c<8;c++,pix>>=2) {
-      // bit 0 and bit 1 swapped....
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-
-      if(pix & 3) *ptr = colors[index];
-      ptr++;
-    }
-  }
-}
-
-// anteater can scroll single lines
-void anteater::blit_tile_scroll(short row, signed char col, short scroll) {
-  if((row < 2) || (row >= 34))
-    return;
-
-  unsigned short addr;
-  unsigned short mask = 0xffff;
-  int sub = scroll & 0x07;
-  if(col >= 0) {
-    addr = tileaddr[row][col];
-
-    // one tile (8 pixels) further is an address offset of 32
-    addr = (addr + ((scroll & ~7) << 2)) & 1023;
-
-    if((sub != 0) && (col == 27))
-      mask = 0xffff >> (2*sub);    
-  } else {
-    // negative column is a special case for the leftmost
-    // tile when it's only partly visible
-    addr = tileaddr[row][0];
-    addr = (addr + 32 + ((scroll & ~7) << 2)) & 1023;
-
-    mask = 0xffff << (2*(8-sub));
-  }
-    
-  const unsigned char chr = memory[0x0800 + addr];
-  const unsigned short *tile = tileRom(chr);
-
-  // anteater has a very reduced color handling
-  int c = memory[0xc00 + 2 * (addr & 31) + 1] & 7;
-  const unsigned short *colors = colorRom(c);
-  unsigned short *ptr = frame_buffer + 8*col + sub;
-
-  // 8 pixel rows per tile
-  for(char r=0;r<8;r++,ptr+=(224-8)) {
-    unsigned short pix = *tile++ & mask;
-    // 8 pixel columns per tile
-    for(char c=0;c<8;c++,pix>>=2) {  
-      // bit 0 and bit 1 swapped....
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-    
-      if(pix & 3) *ptr = colors[index];
-      ptr++;      
-    }
-  }
-}
-
-void anteater::blit_sprite(short row, unsigned char s) {
-  SpriteRows2bpp spr(spriteRom(sprite[s].code), sprite[s].flags & 3);
-  const unsigned short *colors = colorRom(sprite[s].color);
-  
-  // create mask for sprites that clip left or right
-  unsigned long mask = 0xffffffff;
-  if(sprite[s].x < 0)      mask <<= -2*sprite[s].x;
-  if(sprite[s].x > 224-16) mask >>= 2*(sprite[s].x-224-16);		
-
-  short y_offset = sprite[s].y - 8*row;
-
-  // check if there are less than 8 lines to be drawn in this row
-  unsigned char lines2draw = 8;
-  if(y_offset < -8) lines2draw = 16+y_offset;
-
-  // check which sprite line to begin with
-  unsigned short startline = 0;
-  if(y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
-  }
-
-  // if we are not starting to draw with the first line, then
-  // skip into the sprite image
-  if(y_offset < 0) spr.skip(-y_offset);  
-
-  // calculate pixel lines to paint  
-  unsigned short *ptr = frame_buffer + sprite[s].x + 224*startline;
-  
-  // 16 pixel rows per sprite
-  for(char r=0;r<lines2draw;r++,ptr+=(224-16)) {
-    unsigned long pix = spr.next() & mask;
-    // 16 pixel columns per tile
-    for(char c=0;c<16;c++,pix>>=2) {
-      // bit 0 and bit 1 swapped....
-      long index = ((pix & 2) >> 1) | ((pix & 1) << 1);
-
-      unsigned short col = colors[index];
-      if(pix & 3) *ptr = col;
-      ptr++;
-    }
-  }
-}
-
 void anteater::render_row(short row) {
   // don't render lines 0, 1, 34 and 35
   if(row <= 1 || row >= 34) return;
@@ -346,43 +226,8 @@ void anteater::render_row(short row) {
   if (showCustomBackground && row >=2 && row <= 33)
     memset(frame_buffer, 8, 2 * 224 * 8);
 
-  // get scroll info for this row
-  unsigned char scroll = memory[0xc00 + 2 * (row - 2)];
-  //scroll = ((scroll << 4) & 0xf0) | ((scroll >> 4) & 0x0f);
-  
-  // render 28 tile columns per row. Handle anteater specific
-  // scroll capabilities
-  if(scroll == 0) // no scroll in this line?
-    for(char col=0;col<28;col++)
-      blit_tile(row, col);
-  else {
-    // if scroll offset is multiple of 8, then
-    // 28 tiles are sufficient, otherwise the first
-    // fragment needs to be drawn
-    if(scroll & 7) 
-      blit_tile_scroll(row, -1, scroll);
-    
-    for(char col=0;col<28;col++)
-      blit_tile_scroll(row, col, scroll);
-  }
-  // render sprites
-  for(unsigned char s=0;s<active_sprites;s++) {
-    // check if sprite is visible on this row
-    if((sprite[s].y < 8*(row+1)) && ((sprite[s].y+16) > 8*row))
-      blit_sprite(row, s);
-  }
-}
-
-const unsigned short *anteater::tileRom(unsigned short addr) {
-  return anteater_tilemap[addr];
-}
-
-const unsigned short *anteater::colorRom(unsigned short addr) {
-  return anteater_colormap[addr];
-}
-
-const uint32_t *anteater::spriteRom(unsigned char code) {
-  return anteater_sprites[code];
+  drawTiles(row);
+  drawSprites(row);
 }
 
 const Logo &anteater::logo(void) {

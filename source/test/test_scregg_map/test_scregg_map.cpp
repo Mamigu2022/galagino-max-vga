@@ -13,6 +13,7 @@
 #define ENABLE_SCREGG
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"  // machineBase::reset
 #include "../../src/cpus/m6502/m6502.c"
 #define private public
@@ -122,12 +123,21 @@ static void test_scregg(void) {
   TEST_ASSERT_EQUAL_HEX32(0x65463b09, attract2);
   TEST_ASSERT_EQUAL_HEX32(0xb2b9756f, play);
 }
+
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells
+static void test_frames(void) {
+  boot();
+  checkFrames("scregg", machine, frame_buffer, keys, 0x06f8ec6e);
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_scregg);
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }
