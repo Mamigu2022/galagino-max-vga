@@ -7,6 +7,7 @@ from romconv.games import (hero, ladybug, llander, mario, megazone, mhavoc, miki
                            mpatrol, mspacman, nibbler, pbaction, phoenix, pleiads, polepos, polepos2,
                            pooyan)
 from romconv.games.mario.palette import rgb_palette
+from romconv.gfx.cells import cell_words
 from romconv.gfx.color import rgb565_swapped
 from romconv.hw import snk6502
 
@@ -130,8 +131,12 @@ def test_ladybug_colormaps():
     # inverted PROM outputs: 0xff is black, 0x00 white
     assert ladybug._rgb_palette(bytes([0xFF, 0x00])) == [0x0000, 0xFFFF]
     chars, sprites = ladybug._colormaps(bytes(32), bytes(32))
-    assert len(chars) == len(sprites) == 8
+    assert len(chars) == 8 and len(sprites) == 16
     assert all(pens == [0, 0xFFFF, 0xFFFF, 0xFFFF] for pens in chars + sprites)
+    # sprite colors 8-15 from the lookup PROM's high nibble, bits reversed
+    palette = bytes([0xFF] * 8 + [0x00] + [0xFF] * 23)  # only color 8 white
+    _, sprites = ladybug._colormaps(palette, bytes([0x10] * 32))
+    assert sprites[0] == [0, 0, 0, 0] and sprites[8] == [0, 0xFFFF, 0xFFFF, 0xFFFF]
 
 
 def test_mario_data_files():
@@ -151,7 +156,6 @@ def test_motorace_bitswap_and_decrypt():
     assert motorace._bitswap16(1, 0, *range(1, 16)) == 0x8000
     out = motorace._decrypt_motorace(bytes(range(256)) * 32)
     assert len(out) == 0x2000 and sorted(out) != list(out)
-    assert motorace._pack_row([1, 2, 3, 4, 5, 6, 7, 0]) == 0x12345670
 
 
 def test_motorace_gfx_orientation():
@@ -159,6 +163,20 @@ def test_motorace_gfx_orientation():
     assert motorace._plane_pixels(b"\x80", b"\x00", b"\x01", 0) == [1, 0, 0, 0, 0, 0, 0, 4]
     # ROT270: native top row becomes the left column, native x 0 the bottom row
     assert motorace._rot270([[1, 2], [3, 4]]) == [[2, 4], [1, 3]]
+
+
+def test_motorace_cells_are_rotated_pixel0_low():
+    # sprite: native pixel (x 0, y 0) lands at screen row 15, column 0; (x 15, y 0) at row 0
+    native = [[0] * 16 for _ in range(16)]
+    native[0][0] = 5
+    native[0][15] = 3
+    native[15][15] = 7
+    cell = motorace._rot270(native)
+    words = cell_words(cell, 3)
+    assert len(words) == 32
+    assert words[0] == 3 and words[1] == 7 << 28 and words[30] == 5
+    pens = [[(w >> (4 * x)) & 0xF for x in range(8)] for w in words]
+    assert pens == [row[h:h + 8] for row in cell for h in (0, 8)]
 
 
 def test_motorace_prom_colors():

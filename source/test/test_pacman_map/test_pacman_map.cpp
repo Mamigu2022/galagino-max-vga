@@ -268,6 +268,40 @@ static void test_mrtnt(void) {
 
 #include "../frame_trace.h"
 
+#ifdef HAVE_FAMILY
+// Pengo's attract and play show only flip x, no sprite off the left edge,
+// bank 0 of graphics, palette and color table, sprite color bit 5 clear and
+// no sprite near native x 0 (the wraparound copy). This run forces every
+// flip combination on slots 1-6, slot 1 partly off the left edge, slot 2
+// partly off the right edge, slot 3 at native x 257-271 (its wrapped copy
+// in panel rows 2-3; varying code), color bit 5 on slots 1 and 2, every bank
+// combination and the flip screen. From hashed frame 20 (frame 524, in
+// play) on.
+static void forcePengo(machineBase *m, int n) {
+  if (n < 20) {
+    return;
+  }
+  pengo *p = static_cast<pengo *>(m);
+  for (int i = 0; i < 6; i++) {
+    uint8_t &attr = memory[0x0ff2 + 2 * i];
+    attr = (uint8_t)((attr & ~3) | ((i + n) & 3));
+  }
+  p->sprite_coords[2] = (uint8_t)(241 + n % 7);  // slot 1: x -7..-1
+  p->sprite_coords[4] = (uint8_t)(17 + n % 15);  // slot 2: x 209..223
+  p->sprite_coords[6] = (uint8_t)(100 + n % 64); // slot 3: x 139..76
+  p->sprite_coords[7] = (uint8_t)(1 + n % 15);   // slot 3: x_hw 1..15
+  memory[0x0ff6] = (uint8_t)((memory[0x0ff6] & 3) | ((n % 64) << 2));
+  if ((n >> 4) & 1) {
+    memory[0x0ff3] |= 0x20;
+    memory[0x0ff5] |= 0x20;
+  }
+  p->gfx_bank = n & 1;
+  p->palette_bank = (n >> 1) & 1;
+  p->colortable_bank = (n >> 2) & 1;
+  p->flipscreen = (n >> 3) & 1;
+}
+#endif
+
 // rendered frames, recorded before the shared blit code
 static void test_frames(void) {
   boot<pacman>();
@@ -280,8 +314,13 @@ static void test_frames(void) {
   }
   boot<theglob>();
   checkFrames("theglob", machine, frame_buffer, keys, 0x4ab10bfe);
+  // pengo: 0x6f298206 before the MAME sprite fixes; forced 0x96c12365 on
+  // the old render code and after the blit conversion (see the commit of
+  // this run's color bit 5 and wraparound forcing for each fix's hash)
   boot<pengo>();
-  checkFrames("pengo", machine, frame_buffer, keys, 0x6f298206);
+  checkFrames("pengo", machine, frame_buffer, keys, 0x8769b0a0);
+  boot<pengo>();
+  checkFrames("pengo forced", machine, frame_buffer, keys, 0x5ea0626f, forcePengo);
   boot<alibaba>();
   checkFrames("alibaba", machine, frame_buffer, keys, 0xd9774c15);
   boot<crush>();

@@ -19,6 +19,7 @@
 #include "../../emulation/namco_wsg.h"
 #include "../../emulation/namco54.h"
 #include "../../emulation/seqlock.h"
+#include "../../emulation/blit.h"
 
 // ============================================================
 // Xevious (Namco 1982) — 3xZ80 (main/motion/sound), stessa famiglia
@@ -74,7 +75,7 @@ protected:
   Asset<unsigned short[8], COMPRESSED> xevious_bgtilemap;
   Asset<unsigned short[4], COMPRESSED> xevious_colormap_bg;
   Asset<unsigned short[8], COMPRESSED> xevious_colormap_sprites;
-  Asset<unsigned char[8], COMPRESSED> xevious_fgtilemap;
+  Asset<unsigned short[8], COMPRESSED> xevious_fgtilemap;
   Asset<unsigned char, COMPRESSED> xevious_planetmap;
   Asset<unsigned char, COMPRESSED> xevious_rom_cpu1;
   Asset<unsigned char, COMPRESSED> xevious_rom_cpu2;
@@ -105,15 +106,11 @@ protected:
   void ioWrite(unsigned short Addr, unsigned char Value) override;
   unsigned char ioFetch(unsigned short Addr) override { return 0xff; }  // no opcode outside the ROM
 
-  void blit_sprite(short row, unsigned char s);
-  void blit_tilemap_row(short row, bool bg);
+  void blit_tilemap_row(const blit::Strip &strip, short row, bool bg);
 
 private:
 
-  // Cache DRAM lazy (bring-up #27, ricetta mappy): al primo start() ROM cpu,
-  // planet-map e gfx tile/colormap vengono copiati in DRAM interna (~58KB);
-  // gli sprite (160KB) restano in flash. Se l'alloc fallisce i puntatori
-  // restano sugli array flash (fallback trasparente).
+  // Every asset unpacks into the Arena here, in the ctor (rule D7)
   const unsigned char  *rom_cpu1  = xevious_rom_cpu1.data();
   const unsigned char  *rom_cpu2  = xevious_rom_cpu2.data();
   const unsigned char  *rom_cpu3  = xevious_rom_cpu3.data();
@@ -121,11 +118,13 @@ private:
 
   static const uint8_t CPUS = 3;
   Z80Map maps[CPUS];
-  const unsigned char  (*fgtiles)[8]  = xevious_fgtilemap.data();
+  const unsigned short (*fgtiles)[8]  = xevious_fgtilemap.data();
   const unsigned short (*bgtiles)[8]  = xevious_bgtilemap.data();
   const unsigned short (*cmap_fg)[2]  = xevious_colormap_fg;
   const unsigned short (*cmap_bg)[4]  = xevious_colormap_bg.data();
   const unsigned short (*cmap_spr)[8] = xevious_colormap_sprites.data();
+  // last, as the first render unpacked them before (same Arena placement)
+  const uint32_t (*spritemap)[32] = xevious_sprites.data();
 
   // planet-map lookup (schematic 9B), formula esatta da xevious_bb_r()
   unsigned char xevious_bb_r(unsigned char offset);

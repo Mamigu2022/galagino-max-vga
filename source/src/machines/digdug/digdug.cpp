@@ -2,7 +2,9 @@
 #ifdef GAME_DIGDUG
 
 #include "digdug.h"
-#include "../../emulation/spriteflip.h"
+#include "../../emulation/blit.h"
+
+static const int16_t DIGDUG_STRIP_W = 224;
 
 void digdug::reset() { 
   machineBase::reset();
@@ -22,6 +24,13 @@ void digdug::start(void) {
     maps[c].mapWrite(0x8400, 0x9fff, memory + 0x0400);
   }
   selectCpu(0, maps[0]);
+
+  // unpack the graphics before the emulation task runs (rule D7), in the
+  // order the first frame used to
+  digdug_playfield.data();
+  digdug_pftiles.data();
+  digdug_tilemap.data();
+  digdug_sprites.data();
 }
 
 unsigned char digdug::ioRead(unsigned short Addr) {
@@ -244,179 +253,88 @@ void digdug::prepare_frame(void) {
       
       spr.code = sprite_base_ptr[0x0b80];
       spr.color = sprite_base_ptr[0x0b80 + 1] & 0x3f;
-      spr.flags = sprite_base_ptr[0x1b80];
+      spr.flags = sprite_base_ptr[0x1b80] & 3;  // bits 2-7 unused
       
-      // adjust sprite position on screen for upright screen
-      spr.x = sprite_base_ptr[0x1380] - 16;
-      spr.y = sprite_base_ptr[0x1380 + 1] - 40 + 1;
-      if(spr.y < 16) spr.y += 256;
+      // size bit: 2x2 parts, code bits 0-5 count in steps of 4
+      const unsigned char size = spr.code >> 7;
+      if (size) spr.code = (spr.code & 0xc0) | ((spr.code & ~0xc0) << 2);
 
-      if(sprite_base_ptr[0x0b80] & 0x80) {
-      	spr.flags |= 0x0c;
-      	spr.code = (spr.code & 0xc0) | ((spr.code & ~0xc0) << 2);
-      }
-
-      if((spr.y > -16) && (spr.y < 288) &&
-      	 (spr.x > -16) && (spr.x < 224)) {      
-
-      	// save sprite in list of active sprites
-      	sprite[active_sprites] = spr;
-	      // for horizontally doubled sprites, this one becomes the code + 2 part
-	      if(spr.flags & 0x08) sprite[active_sprites].code += 2;	
-	      active_sprites++;
-      }
-	
-      // handle horizontally doubled sprites
-      if((spr.flags & 0x08) &&
-      	 (spr.y > -16) && (spr.y < 288) &&
-	      ((spr.x+16) > -16) && ((spr.x+16) < 224)) {
-	      // place a copy right to the current one
-	      sprite[active_sprites] = spr;
-	      sprite[active_sprites].x += 16;
-	      active_sprites++;
-
-      	// on hflip swap both halfs
-	      if(spr.flags & 2) {
-	        int tmp = sprite[active_sprites-1].code;
-	        sprite[active_sprites-1].code = sprite[active_sprites-2].code;
-	        sprite[active_sprites-2].code = tmp;
-      	}
-      }
-
-      // handle vertically doubled sprites (these don't seem to happen
-      // in galaga)
-      if((spr.flags & 0x04) &&
-      	 ((spr.y+16) > -16) && ((spr.y+16) < 288) &&
-	        (spr.x > -16) && (spr.x < 224)) {      
-	      // place a copy below the current one
-	      sprite[active_sprites] = spr;
-	      sprite[active_sprites].code += 3;
-	      sprite[active_sprites].y += 16;
-	      active_sprites++;
-      }
-	
-      // handle in both directions doubled sprites
-      if(((spr.flags & 0x0c) == 0x0c) &&
-	      ((spr.y+16) > -16) && ((spr.y+16) < 288) &&
-	      ((spr.x+16) > -16) && ((spr.x+16) < 224)) {
-	      // place a copy right and below the current one
-	      sprite[active_sprites] = spr;
-	      sprite[active_sprites].code += 1;
-	      sprite[active_sprites].x += 16;
-	      sprite[active_sprites].y += 16;
-	      active_sprites++;
-	
-	      // on hflip swap both bottom halfs
-	      if(spr.flags & 2) {
-	        int tmp = sprite[active_sprites-1].code;
-	        sprite[active_sprites-1].code = sprite[active_sprites-2].code;
-	        sprite[active_sprites-2].code = tmp;
-      	}
+      // Parts as MAME's digdug draw_sprites: part (x, y) at MAME screen
+      // ((sx + 16 * x) & 0xff, sy + 16 * y) and again 256 further right,
+      // code + gfx_offs[y ^ flipy][x ^ flipx] (flags bit 0 = flipx, bit 1 =
+      // flipy), clipped to MAME x 16-271 (render_row). Upright: MAME x is
+      // our row, MAME y runs against our column.
+      const short sx = sprite_base_ptr[0x1380 + 1] - 40 + 1;
+      const short sy = ((256 - sprite_base_ptr[0x1380] + 1 - 16 * size) & 0xff) - 32;
+      const unsigned char fx = spr.flags & 1, fy = (spr.flags >> 1) & 1;
+      for (unsigned char y = 0; y <= size; y++) {
+        const short col = 209 - (sy + 16 * y);
+        if ((col <= -16) || (col >= 224)) continue;
+        for (unsigned char x = 0; x <= size; x++) {
+          for (short row = (sx + 16 * x) & 0xff; row < 272; row += 256) {
+            if ((row <= 0) || (active_sprites >= 128)) continue;
+            sprite[active_sprites] = spr;
+            sprite[active_sprites].code += size * (2 * (y ^ fy) + (x ^ fx));
+            sprite[active_sprites].x = col;
+            sprite[active_sprites].y = row;
+            active_sprites++;
+          }
+        }
       }
     }
   }
 }
 
-// digdug has two layers, a playfield and characters
-void digdug::blit_tile(short row, char col) {
-  unsigned short addr = tileaddr[row][col];
-    
+// digdug has two layers, a playfield and characters, then the sprites
+void digdug::render_row(short row) {
+  const blit::Strip strip(frame_buffer, DIGDUG_STRIP_W, 8 * row);
+
   // the playfield rom contains four playfields.
   // 0: normal one
   // 1: cross pattern
   // 2: funny logo
   // 3: monocolor
-
-  unsigned char chr = digdug_playfield[addr + (digdug_video_latch&3)*0x400];
-  unsigned char color = chr >> 4;
-  const unsigned short *tile = digdug_pftiles[chr];   // playfield
-
+  const unsigned char *playfield = digdug_playfield.data() + (digdug_video_latch & 3) * 0x400;
   // colorprom contains 4*16 color groups
-  const unsigned short *colors =
-    digdug_colormap_tiles[(digdug_video_latch&0x30)+color];
+  const unsigned short (*colors)[4] = digdug_colormap_tiles + (digdug_video_latch & 0x30);
+  const unsigned short *fgcols = (const unsigned short *)digdug_colormaps;
+  const bool background = !(digdug_video_latch & 8);
 
-  chr = memory[addr];
-  // upper four bits point directly into the colormap
-  const unsigned short *fgtile = digdug_tilemap[chr & 0x7f];
-  unsigned short fgcol = ((unsigned short*)digdug_colormaps)
-    [((chr >> 4) & 0x0e) | ((chr >> 3) & 2)];
+  for (int col = 0; col < 28; col++) {
+    const unsigned short addr = tileaddr[row][col];
 
-  // this mode is never used in digdug
-  if(digdug_video_latch & 4)
-    fgcol = ((unsigned short*)digdug_colormaps)[chr & 15];
-
-  unsigned short *ptr = frame_buffer + 8*col;
-
-  // 8 pixel rows per tile
-  for(char r=0;r<8;r++,ptr+=(224-8)) {
-    unsigned short bg_pix = *tile++;
-    unsigned short fg_pix = *fgtile++;
-    // 8 pixel columns per tile
-    for(char c=0;c<8;c++,bg_pix>>=2,fg_pix>>=2) {
-      if(!(digdug_video_latch & 8)) *ptr = colors[bg_pix&3];
-      if(fg_pix & 3) *ptr = *ptr = fgcol;
-      ptr++;
+    if (background) {
+      const unsigned char chr = playfield[addr];
+      const blit::Cells<uint16_t> tile = {digdug_pftiles[chr], 8, 8};
+      blit::draw(strip, tile, 8 * col, 8 * row, FLIP_NONE, colors[chr >> 4], blit::ALL);
     }
-  }
-}
 
-// render a single 16x16 sprite. This is called multiple times for
-// double sized sprites. This renders onto a single 224 x 8 tile row
-// thus will be called multiple times even for single sized sprites
-// thus will be called multiple times even for single sized sprites
-void digdug::blit_sprite(short row, unsigned char s) {
-  SpriteRows2bpp spr(digdug_sprites[sprite[s].code], sprite[s].flags & 3);
-  const unsigned short *colors = digdug_colormap_sprites[sprite[s].color & 63];
-  if(colors[0] != 0) return;   // not a valid colormap entry
-
-  // create mask for sprites that clip left or right
-  unsigned long mask = 0xffffffff;
-  if(sprite[s].x < 0)      mask <<= -2*sprite[s].x;
-  if(sprite[s].x > 224-16) mask >>= (2*(sprite[s].x-(224-16)));		
-
-  short y_offset = sprite[s].y - 8*row;
-
-  // check if there are less than 8 lines to be drawn in this row
-  unsigned char lines2draw = 8;
-  if(y_offset < -8) lines2draw = 16+y_offset;
-
-  // check which sprite line to begin with
-  unsigned short startline = 0;
-  if(y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
+    // upper four bits point directly into the colormap, every pen but 0
+    // in that color
+    const unsigned char chr = memory[addr];
+    unsigned short fgcol = fgcols[((chr >> 4) & 0x0e) | ((chr >> 3) & 2)];
+    // this mode is never used in digdug
+    if (digdug_video_latch & 4) fgcol = fgcols[chr & 15];
+    const uint16_t fgpal[4] = {0, fgcol, fgcol, fgcol};
+    const blit::Cells<uint16_t> fg = {digdug_tilemap[chr & 0x7f], 8, 8};
+    blit::draw(strip, fg, 8 * col, 8 * row, FLIP_NONE, fgpal, blit::SKIP_PEN0);
   }
 
-  // if we are not starting to draw with the first line, then
-  // skip into the sprite image
-  if(y_offset < 0)
-    spr.skip(-y_offset);  
-
-  // calculate pixel lines to paint  
-  unsigned short *ptr = frame_buffer + sprite[s].x + 224*startline;
-  
-  // 16 pixel rows per sprite
-  for(char r=0;r<lines2draw;r++,ptr+=(224-16)) {
-    unsigned long pix = spr.next() & mask;
-    // 16 pixel columns per tile
-    for(char c=0;c<16;c++,pix>>=2) {
-      unsigned short col = colors[pix&3];
-      if(col) *ptr = col;
-      ptr++;
-    }
-  }
-}
-
-void digdug::render_row(short row) {  
-  // render 28 tile columns per row
-  for(char col=0;col<28;col++)
-    blit_tile(row, col);
-  
-  // render sprites
-  for(unsigned char s=0;s<active_sprites;s++) {
+  // 16x16 sprites, double sized ones are several of them; MAME masks
+  // the first and last two strips (MAME x < 16, > 271)
+  if (row < 2 || row >= 34) return;
+  for (int s = 0; s < active_sprites; s++) {
     // check if sprite is visible on this row
-    if((sprite[s].y < 8*(row+1)) && ((sprite[s].y+16) > 8*row))
-      blit_sprite(row, s);
+    if ((sprite[s].y >= 8 * (row + 1)) || ((sprite[s].y + 16) <= 8 * row)) continue;
+
+    const unsigned short *spcolors = digdug_colormap_sprites[sprite[s].color & 63];
+    if (spcolors[0] != 0) continue;  // not a valid colormap entry
+
+    // uint32_t[16] rows of 16 pixels = the same bytes as 2bpp cells
+    const blit::Cells<uint16_t> spr = {(const uint16_t *)digdug_sprites[sprite[s].code], 16, 16};
+    // black is transparent
+    blit::draw(strip, spr, sprite[s].x, sprite[s].y, sprite[s].flags & 3, spcolors,
+               blit::opaqueByColor(spcolors, 4));
   }
 }
 

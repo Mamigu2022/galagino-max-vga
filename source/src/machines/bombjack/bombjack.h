@@ -53,10 +53,6 @@ protected:
   void ioWrite(unsigned short Addr, unsigned char Value) override;
   unsigned char ioFetch(unsigned short Addr) override;
 
-  void blit_tile_bg(short logical_row);
-  void blit_tile_fg(short row, char col);
-  void blit_sprite(short row, unsigned char s_idx);
-
 private:
   uint16_t bombjack_palette[128];
   uint8_t palette[256];
@@ -74,6 +70,10 @@ private:
   const unsigned char *rom_cpu1_ptr = nullptr;
   const unsigned char *rom_cpu2_ptr = nullptr;
   const unsigned char *bg_maps_ptr = nullptr;
+  const uint32_t (*bg_tiles_ptr)[32] = nullptr;
+  const uint32_t (*fg_tiles_ptr)[8] = nullptr;
+  const uint32_t (*sprites_16x16_ptr)[32] = nullptr;
+  const uint32_t (*sprites_32x32_ptr)[128] = nullptr;
   Z80Map maps[2];  // main, audio CPU
 
 private:

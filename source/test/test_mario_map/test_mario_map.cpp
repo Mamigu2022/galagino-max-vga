@@ -13,6 +13,7 @@
 #define MARIO_Z80_TABLES_INCLUDED
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/i8048/i8048.c"
 #define private public
@@ -176,15 +177,123 @@ static void test_leds(void) {
   checkLeds("mario", machine, keys, mario::MENU_LEDS, 0x529c4939, 0x708d1248);
 }
 #endif
+
+#include "../frame_trace.h"
+
+#ifdef FRAME_RECORD
+// coverage of the sprites drawn (last prepare_frame) and the board flip,
+// printed while recording: flips, panel edges crossed in native lines
+// 16..239 and the 240 column window at pan
+static int flips[2][4], edges[2][4], frames[2];
+static void tally(mario *m) {
+  const int bf = (m->video.latch >> mario::LATCH_FLIP) & 1;
+  frames[bf]++;
+  for (int i = 0; i < m->sprite_count; i++) {
+    const mario::Sprite &o = m->sprite_list[i];
+    if (o.y + 16 <= mario::VIS_TOP || o.y >= 240) {
+      continue;
+    }
+    flips[bf][o.flip & 3]++;
+    edges[bf][0] += o.x < m->pan && o.x + 16 > m->pan;
+    edges[bf][1] += o.x < m->pan + 240 && o.x + 16 > m->pan + 240;
+    edges[bf][2] += o.y < mario::VIS_TOP;
+    edges[bf][3] += o.y + 16 > 240;
+  }
+}
+static void printTally(const char *name) {
+  for (int bf = 0; bf < 2; bf++) {
+    printf("%s board flip %d: %d frames, sprite flips none %d x %d y %d xy %d, "
+           "edges left %d right %d top %d bottom %d\n",
+           name, bf, frames[bf], flips[bf][0], flips[bf][1], flips[bf][2], flips[bf][3],
+           edges[bf][0], edges[bf][1], edges[bf][2], edges[bf][3]);
+  }
+  memset(flips, 0, sizeof(flips));
+  memset(edges, 0, sizeof(edges));
+  memset(frames, 0, sizeof(frames));
+}
+#else
+static void tally(mario *) {}
+static void printTally(const char *) {}
+#endif
+
+static void natural(machineBase *m, int n) {
+  if (n > 0) {
+    tally((mario *)m);
+  }
+}
+
+// Sprite list: 4 bytes per entry (byte 0 = 0: off), byte 0 y, byte 1
+// flip x / y (bits 7, 6) + color, byte 2 code, byte 3 x. After boot this
+// run cycles the flips and colors of every used entry, moves entries 0-3
+// over the left, right, top and bottom edges (both board flips: byte 0
+// 15 / 239 = y 232 / 8, byte 3 252 / 250 / 3 / 12 = x around 0 and 244),
+// toggles the board flip, gfx and palette bank, scrolls the tilemap and
+// swings the pan window (player 1 x) between its ends. Position, flips
+// and latch bits cycle with coprime periods.
+static void forceVideo(machineBase *m, int n) {
+  if (n < 20) {
+    return;
+  }
+  mario *mm = (mario *)m;
+  tally(mm);
+  mario::VideoState &v = mm->vblank.data;
+  for (int i = 0; i < mario::SPRITES; i++) {
+    uint8_t *s = v.sprites + 4 * i;
+    if (s[0]) {
+      s[1] = (uint8_t)(((i + n) & 3) << 6 | ((s[1] + n) & 0x0f));
+    }
+  }
+
+  static const uint8_t Y[5] = {15, 239, 120, 10, 245};
+  static const uint8_t X[6] = {252, 12, 128, 3, 250, 6};
+  for (int i = 0; i < 4; i++) {
+    uint8_t *s = v.sprites + 4 * i;
+    s[0] = Y[(n + i) % 5];
+    s[1] = (uint8_t)((((n / 5) + i) & 3) << 6 | ((n + i) & 0x0f));
+    s[2] = (uint8_t)(n * 13 + i * 61);
+    s[3] = X[(n + 2 * i) % 6];
+  }
+
+  const uint8_t bits = (uint8_t)((((n / 7) & 1) << mario::LATCH_FLIP) |
+                                 (((n / 3) & 1) << mario::LATCH_GFX_BANK) |
+                                 (((n / 11) & 1) << mario::LATCH_PAL_BANK));
+  v.latch = (uint8_t)((v.latch & ~(1 << mario::LATCH_FLIP | 1 << mario::LATCH_GFX_BANK |
+                                   1 << mario::LATCH_PAL_BANK)) | bits);
+  v.scroll = (uint8_t)(n * 37);
+  v.player1_x = (n / 20) & 1 ? 255 : 0;
+}
+
+// rendered frames, recorded before the shared blit code (see the commits
+// of the MAME fixes for each fix's hash); test_mario_crop
+// and test_mario_scale include this file with MARIO_CROP / MARIO_SCALE
+#if defined(MARIO_CROP)
+static const uint32_t FRAMES_HASH = 0x287cbd0c, FORCED_HASH = 0x919c80df;
+#elif defined(MARIO_SCALE)
+static const uint32_t FRAMES_HASH = 0x161783db, FORCED_HASH = 0xb0c3a419;
+#else
+static const uint32_t FRAMES_HASH = 0x8b22c4de, FORCED_HASH = 0xca994f3a;
+#endif
+
+static void test_frames(void) {
+  boot<mario>(nullptr);
+  checkFrames("mario", machine, frame_buffer, keys, FRAMES_HASH, natural);
+  printTally("mario");
+  boot<mario>(nullptr);
+  checkFrames("mario forced", machine, frame_buffer, keys, FORCED_HASH, forceVideo);
+  printTally("mario forced");
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
+#ifndef FRAMES_ONLY  // variant builds: frames only
   RUN_TEST(test_mario);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif
+#endif
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }

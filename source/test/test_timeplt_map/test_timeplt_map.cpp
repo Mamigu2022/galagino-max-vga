@@ -15,6 +15,7 @@
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
+#include "../../src/emulation/blit.cpp"
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
@@ -203,6 +204,17 @@ static void test_leds(void) {
   checkLeds("timeplt", machine, keys, timeplt::MENU_LEDS, 0x351d7691, 0xa5f6a6c2);
 }
 #endif
+
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the shared blit code (0xe814f80c),
+// tile flips as MAME since (bullets). They show every
+// sprite flip, sprites across the left, right and bottom edge (the top is
+// never crossed: panel line >= 16), every tile flip and both tile categories.
+static void test_frames(void) {
+  boot<timeplt>(nullptr);
+  checkFrames("timeplt", machine, frame_buffer, keys, 0x518e93c3);
+}
 #endif
 
 int main(int, char **) {
@@ -212,6 +224,7 @@ int main(int, char **) {
   RUN_TEST(test_audio);
   RUN_TEST(test_filters);
   RUN_TEST(test_audio_in_range);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

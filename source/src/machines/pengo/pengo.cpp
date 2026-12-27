@@ -7,7 +7,10 @@
 #include "pengo_spritemap.h"
 #include "pengo_colormap.h"
 #include "pengo_wavetable.h"
-#include "../../emulation/spriteflip.h"
+#include "../../emulation/blit.h"
+
+// render strip width (renderWidth())
+static const int16_t PENGO_STRIP_W = 224;
 
 pengo::pengo()
   : pengo_colormap(pengo_colormap_blob),
@@ -21,6 +24,11 @@ void pengo::start(void) {
   map.mapRead(0x8000, 0x8fff, memory);
   map.mapWrite(0x8000, 0x8fff, memory);
   selectCpu(0, map);
+
+  // rule D7: no first unpack after the emulation task started
+  pengo_colormap.data();
+  pengo_tiles.data();
+  pengo_sprites.data();
 }
 
 // 0x9000: DIP switches and inputs (RAM and ROM: see the map in start())
@@ -121,172 +129,86 @@ void pengo::run_frame(void) {
 
 void pengo::prepare_frame(void) {
   active_sprites = 0;
-  
-  for (int idx = 0; idx < 6; idx++) {
-    unsigned char *attrib_ptr = &memory[0x0FF2  + idx * 2];
-    //unsigned char *coord_ptr  = &sprite_coords[idx * 2];
-        
-    // Leggi le coordinate hardware originali
-    unsigned char sy_hw = sprite_coords[idx * 2 + 2];
-    unsigned char sx_hw = sprite_coords[idx * 2 + 3];
-    
-    // Il gioco nasconde gli sprite impostando la loro coordinata Y hardware >= 248.
-    // Ignoriamo questi sprite.
-    if (sy_hw >= 248) {
-      continue;
-    }
 
-    struct sprite_S spr;     
-    spr.code  = attrib_ptr[0] >> 2;
-    // L'attributo colore usa i 6 bit più bassi
-    spr.color = attrib_ptr[1] & 0x3F;
-    // Leggi i flag originali
-    unsigned char original_flags = attrib_ptr[0] & 3; // Bit 0: FlipY, Bit 1: FlipX
+  // all 8 sprites in MAME's draw order (pacman_state::draw_sprites):
+  // slot 7 first, slot 0 last, on top
+  for (int idx = 7; idx >= 0; idx--) {
+    const unsigned char *attr = &memory[SPRITERAM_BASE + 2 * idx];
+    const unsigned char sy_hw = sprite_coords[2 * idx];
+    const unsigned char sx_hw = sprite_coords[2 * idx + 1];
 
-    // --- CORREZIONE FINALE DELLA SPECCHIATURA ---
-    // La nostra trasformazione delle coordinate inverte implicitamente l'asse X.
-    // Per compensare, dobbiamo invertire il flag di flip orizzontale (FlipX).
-    // Il bit di FlipX è il bit 1 (valore 2).
-    spr.flags = original_flags ^ 2; // Inverte solo il bit di FlipX
+    struct sprite_S spr;
+    spr.code = attr[0] >> 2;
+    spr.color = attr[1] & 0x1F;
+    // Bit 0 flips the rows, bit 1 the pixels of a row. The sprite rows
+    // hold the leftmost panel pixel in the low bits (as the cells blit
+    // draws), so the flags go to blit unchanged.
+    spr.flags = attr[0] & 3;
 
-    // --- FORMULA DI ROTAZIONE E TRASFORMAZIONE CORRETTA ---
-    // Dopo la rotazione di 90 gradi, la X dell'hardware diventa la Y dello schermo
-    // e la Y dell'hardware diventa la X dello schermo.
-    // I tuoi test hanno dimostrato che entrambi gli assi risultano invertiti.
+    // Panel x: MAME draws the sprite at native y = sy_hw - 31; ROT90 puts
+    // its left panel column at 223 - (y + 15) = 239 - sy_hw, as pacman.
+    spr.x = 239 - sy_hw;
 
-    // 1. Trasformazione asse X dello schermo:
-    // La Y dell'hardware (sy_hw) mappa la X dello schermo.
-    // Dobbiamo invertire l'asse per correggere il movimento destra->sinistra.
-    spr.x = 224 - sy_hw;
+    // Panel y: native x = 272 - sx_hw
+    spr.y = 272 - sx_hw;
 
-    // 2. Trasformazione asse Y dello schermo:
-    // La X dell'hardware (sx_hw) mappa la Y dello schermo.
-    // Dobbiamo invertire anche questo asse per correggere il posizionamento sopra/sotto.
-    spr.y = 288  - sx_hw;
-    
-    // 3. Gestione del flipscreen (modalità cocktail)
-    // Se il flipscreen è attivo, invertiamo di nuovo le coordinate finali
-    // e invertiamo entrambi i flag di flip dello sprite.
+    // Flip screen (cocktail): MAME flips only the tilemap, the game writes
+    // the sprites for the turned screen. We never turn the tiles, so turn
+    // the sprites back: mirror over the 224 x 288 panel, both flips.
     if (flipscreen) {
-        spr.x = 224 - 16 - spr.x;
-        spr.y = 288 - 16 - spr.y;
-        spr.flags ^= 3; // Inverte sia FlipX che FlipY
+      spr.x = 224 - 16 - spr.x;
+      spr.y = 288 - 16 - spr.y;
+      spr.flags ^= 3;
     }
-    
-    // Aggiungi lo sprite alla lista solo se il codice è valido e non superiamo il limite
-    if ((spr.code < 64) && (active_sprites < 6)) {      
-      sprite[active_sprites] = spr;
-      active_sprites++;
-    }
+
+    sprite[active_sprites++] = spr;
   }
 }
 
 // render one of 36 tile rows (8 x 224 pixel lines)
 void pengo::render_row(short row) {
-  for(char col=0;col<28;col++){
-    blit_tile(row, col);
+  const blit::Strip strip = {frame_buffer, PENGO_STRIP_W, (int16_t)(8 * row)};
+  // the gfx bank selects tiles 256-511; color group = 5 bits color RAM +
+  // color table bank << 5 (MAME pacman_get_tile_info), the palette bank
+  // its table
+  const unsigned short (*tiles)[8] = pengo_tiles.data() + (gfx_bank << 8);
+  const unsigned short (*groups)[4] = pengo_colormap.data()[palette_bank] + (colortable_bank << 5);
+
+  // tiles fill the strip's 8 lines, all pens: rows() without draw()'s clip
+  for (int col = 0; col < 28; col++) {
+    const unsigned short addr = tileaddr[row][col];
+    const blit::Cells<uint16_t> tile = {tiles[memory[VIDEORAM_BASE + addr]], 8, 8};
+    blit::rows(strip, tile, 8 * col, 0, 0, 8, FLIP_NONE, groups[memory[COLORRAM_BASE + addr] & 0x1F],
+               blit::ALL);
   }
 
-  // render sprites
-  for(unsigned char s=0;s<active_sprites;s++) {
-    blit_sprite(row, s);
-  }
-}
-
-void pengo::blit_tile(short row, char col) {
-  // --- 1. Recupero dati tile (questa parte era già corretta) ---
-  unsigned short addr = tileaddr[row][col];
-  unsigned char tile_code = memory[VIDEORAM_BASE + addr];
-  unsigned char color_code = memory[COLORRAM_BASE + addr] & 0x1F; // Legge l'attributo a 6 bit (0-63)
-  //if (gfx_bank !=0) printf("blit_tile gfx_bank %d\n", gfx_bank);
-
-  // Seleziona il puntatore ai dati grafici del tile
-  const unsigned short *tile = pengo_tiles[(gfx_bank << 8) | tile_code];
-
-  // --- 2. LOGICA DI SELEZIONE PALETTE CORRETTA (identica a blit_sprite) ---
-  // Combina i 2 bit del banco tabella con i 6 bit dell'attributo colore
-  // per creare l'indice finale a 8 bit (0-255) del gruppo di colori.
-  unsigned int color_group_index = (colortable_bank << 6) | color_code;
-
-  // Seleziona la palette di 4 colori corretta dall'array, usando ANCHE il palette_bank.
-  const uint16_t *colors = pengo_colormap[palette_bank][color_group_index];
-  // -------------------------------------------------------------------------
-
-  // --- 3. Loop di disegno (questa parte era già corretta) ---
-  unsigned short *ptr = frame_buffer + 8 * col;
-
-  for (char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix_row = *tile++;
-    for (char c = 0; c < 8; c++, pix_row >>= 2) {
-      unsigned char pen = pix_row & 3; // Estrae il valore 0, 1, 2, o 3
-      // if (pen) { // Disegna solo se non è il colore 0 (trasparente)
-      *ptr = colors[pen];
-      // }
-      ptr++;
-    }
-  }
-}
-
-void pengo::blit_sprite(short current_strip_row, unsigned char s) {
-  // --- 1. Recupera i dati dello sprite dalla struttura ---
-  const short sx = sprite[s].x + 16;
-  const short sy = sprite[s].y - 16;
-  const unsigned char sprite_code = sprite[s].code;
-  const unsigned char flags = sprite[s].flags;
-  const unsigned char color_attr = sprite[s].color;
-
-  // --- 2. Clipping verticale veloce ---
-  short strip_start_y = current_strip_row * 8;
-  if (sy >= strip_start_y + 8 || (sy + 16) <= strip_start_y) {
+  // MAME clips the sprites to native x 16-271 = panel rows 2-33 and draws
+  // each one again 256 lines further (wraparound)
+  if (row < 2 || row >= 34) {
     return;
   }
-
-  // --- 3. Seleziona i dati grafici e la palette corretti ---
-  SpriteRows2bpp spr(pengo_sprites[gfx_bank][sprite_code], flags & 3);
-    
-  // *** LOGICA DEI COLORI CORRETTA ***
-  // Combina il banco della tabella colori (1 bit) con l'attributo colore dello sprite (6 bit)
-  // per creare un indice finale a 7 bit (0-127).
-  unsigned int final_color_index = (colortable_bank << 6) | (color_attr & 0x3F);
-  const uint16_t *colors = pengo_colormap[palette_bank][final_color_index];
-  // *******************************
-
-  // --- 4. Calcola il clipping orizzontale ---
-  int start_col = 0;
-  if (sx < 0) start_col = -sx;
-    
-  int end_col = 16;
-  if (sx + 16 > 224) end_col = 224 - sx;
-
-  // --- 5. Calcola la sovrapposizione verticale ---
-  int start_row_in_sprite = 0;
-  if (sy < strip_start_y) start_row_in_sprite = strip_start_y - sy;
-    
-  int rows_to_draw = 16 - start_row_in_sprite;
-  if (sy + 16 > strip_start_y + 8) {
-    rows_to_draw -= (sy + 16) - (strip_start_y + 8);
-  }
-    
-  // --- 6. Calcola il puntatore di partenza nel framebuffer ---
-  int start_row_in_strip = (sy > strip_start_y) ? (sy - strip_start_y) : 0;
-  uint16_t* ptr = frame_buffer + (start_row_in_strip * 224) + sx + start_col;
-
-  // --- 7. Loop di disegno principale ---
-  spr.skip(start_row_in_sprite);
-  for (int r = 0; r < rows_to_draw; r++) {
-    unsigned long pix_row = spr.next();
-    pix_row <<= (start_col * 2);
-
-    for (int c = start_col; c < end_col; c++) {
-      uint8_t color_index = (pix_row >> 30) & 3;
-      if (color_index) {
-        *ptr = colors[color_index];
-      }
-      ptr++;
-      pix_row <<= 2;
+  const int wrap = flipscreen ? 256 : -256;
+  for (unsigned char s = 0; s < active_sprites; s++) {
+    const int y = sprite[s].y;
+    // sprite lines y .. y + 15 in this strip
+    if (y < 8 * (row + 1) && y + 16 > 8 * row) {
+      blit_sprite(strip, s, y);
     }
-    ptr += (224 - (end_col - start_col));
+    if (y + wrap < 8 * (row + 1) && y + wrap + 16 > 8 * row) {
+      blit_sprite(strip, s, y + wrap);
+    }
   }
+}
+
+void pengo::blit_sprite(const blit::Strip &strip, unsigned char s, int y) {
+  // uint32_t[16] rows of 16 pixels = the same bytes as 2bpp cells
+  const blit::Cells<uint16_t> spr = {(const uint16_t *)pengo_sprites[gfx_bank][sprite[s].code], 16, 16};
+  // as the tiles: 5 bits of color (MAME draw_sprites)
+  const uint16_t *colors = pengo_colormap[palette_bank][(colortable_bank << 5) | sprite[s].color];
+
+  // pen 0 is transparent
+  blit::draw(strip, spr, sprite[s].x, y, sprite[s].flags & 3, colors,
+             blit::SKIP_PEN0);
 }
 
 const NamcoWave *pengo::waveTable() {

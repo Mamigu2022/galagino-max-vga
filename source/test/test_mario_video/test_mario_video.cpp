@@ -14,6 +14,7 @@
 #define ENABLE_MARIO
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/i8048/i8048.c"
 #define MARIO_Z80_TABLES_INCLUDED
@@ -22,6 +23,10 @@
 #include "../../src/machines/mario/mario.cpp"
 #undef private
 #include "mame_mario_frame.h"
+#if __has_include("mame_mario_pow.h")
+#define HAVE_POW 1
+#include "mame_mario_pow.h"
+#endif
 #endif
 
 using namespace mario_video;
@@ -91,35 +96,57 @@ static unsigned short frame_buffer[mario_video::FIT_WIDTH * 8];
 static sprite_S sprites[128];
 static unsigned char memory[RAMSIZE];
 
-static void test_render_matches_mame(void) {
-  Arena::init();
+// one MAME frame: video state and the CRC32 of each visible line
+struct MameFrame {
+  const uint8_t *tiles, *sprites;
+  uint8_t scroll, latch, player1_x;
+  const uint32_t *line_crc;
+};
+
+// lines of the frame that differ from MAME, all 256 native columns
+static int badLines(const MameFrame &m) {
+  static bool arena = false;
+  if (!arena) {
+    Arena::init();
+    arena = true;
+  }
+  delete machine;
+  Arena::reset();
   machine = new mario();
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
-  machine->vblank.publish([](mario::VideoState &v) {
-    memcpy(v.tiles, mame_tiles, sizeof(v.tiles));
-    memcpy(v.sprites, mame_sprites, sizeof(v.sprites));
-    v.scroll = mame_scroll;
-    v.latch = mame_latch;
-    v.player1_x = mame_player1_x;
+  machine->vblank.publish([&m](mario::VideoState &v) {
+    memcpy(v.tiles, m.tiles, sizeof(v.tiles));
+    memcpy(v.sprites, m.sprites, sizeof(v.sprites));
+    v.scroll = m.scroll;
+    v.latch = m.latch;
+    v.player1_x = m.player1_x;
   });
   machine->prepare_frame();
 
-  // all 256 native columns from the pen buffer
+  // all 256 native columns: the 240 px window at pan 0, then at the right end
   int bad = 0;
   FILE *dump = getenv("MARIO_DUMP") ? fopen(getenv("MARIO_DUMP"), "wb") : nullptr;
   for (short row = mario::FIRST_ROW; row < mario::LAST_ROW; row++) {
+    uint16_t lines[8][256];
+    machine->pan = 0;
     machine->render_row(row);
     for (uint8_t l = 0; l < 8; l++) {
-      uint16_t line[256];
-      for (int x = 0; x < 256; x++) {
-        line[x] = machine->palette[machine->pens[l][x]];
-      }
+      memcpy(lines[l], frame_buffer + l * FIT_WIDTH, FIT_WIDTH * 2);
+    }
+    machine->pan = PAN_MAX;
+    machine->render_row(row);
+    for (uint8_t l = 0; l < 8; l++) {
+      memcpy(lines[l] + FIT_WIDTH, frame_buffer + l * FIT_WIDTH + FIT_WIDTH - PAN_MAX, PAN_MAX * 2);
+    }
+
+    for (uint8_t l = 0; l < 8; l++) {
+      const uint16_t *line = lines[l];
       const int y = 8 * (row - mario::FIRST_ROW) + l;
       if (dump) {
-        fwrite(line, sizeof(line), 1, dump);
+        fwrite(line, sizeof(lines[l]), 1, dump);
       }
-      if (crc32((const uint8_t *)line, sizeof(line)) != mame_line_crc[y]) {
+      if (crc32((const uint8_t *)line, sizeof(lines[l])) != m.line_crc[y]) {
         if (!bad) {
           printf("first bad line %d\n", y);
         }
@@ -130,8 +157,27 @@ static void test_render_matches_mame(void) {
   if (dump) {
     fclose(dump);
   }
-  TEST_ASSERT_EQUAL_INT(0, bad);
+  return bad;
 }
+
+static void test_render_matches_mame(void) {
+  const MameFrame m = {mame_tiles, mame_sprites, mame_scroll, mame_latch, mame_player1_x,
+                       mame_line_crc};
+  TEST_ASSERT_EQUAL_INT(0, badLines(m));
+}
+
+// POW bump: tilemap scrolled on the flipped board
+#ifdef HAVE_POW
+static void test_pow_scroll_matches_mame(void) {
+  const MameFrame m = {mame_pow_tiles, mame_pow_sprites, mame_pow_scroll, mame_pow_latch,
+                       mame_pow_player1_x, mame_pow_line_crc};
+  TEST_ASSERT_EQUAL_INT(0, badLines(m));
+}
+#else
+static void test_pow_scroll_matches_mame(void) {
+  TEST_IGNORE_MESSAGE("no mame_mario_pow.h, see romconv/dev/mario/mame_fixture.py");
+}
+#endif
 #endif
 
 int main(int, char **) {
@@ -142,6 +188,7 @@ int main(int, char **) {
   RUN_TEST(test_pan_moves_one_pixel);
 #ifdef HAVE_ROM
   RUN_TEST(test_render_matches_mame);
+  RUN_TEST(test_pow_scroll_matches_mame);
 #endif
   return UNITY_END();
 }

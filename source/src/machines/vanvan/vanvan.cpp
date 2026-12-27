@@ -7,7 +7,10 @@
 #include "vanvan_tilemap.h"
 #include "vanvan_spritemap.h"
 #include "vanvan_cmap.h"
-#include "../../emulation/spriteflip.h"
+#include "../../emulation/blit.h"
+
+static const int VANVAN_STRIP_W = 224;
+static const uint16_t VANVAN_BG_GRAY = 0x748c;
 
 vanvan::vanvan()
   : vanvan_rom(vanvan_rom_blob),
@@ -29,6 +32,10 @@ void vanvan::start(void) {
   map.mapRead(0x8000, 0x8fff, rom2_ptr);
   mapRam();
   selectCpu(0, map);
+
+  // rule D7: no first unpack after the emulation task started
+  vanvan_tilemap.data();
+  vanvan_sprites.data();
 }
 
 // RAM at 0x4000, read mirror at 0xc000 (writes there are dropped). Writes
@@ -129,8 +136,9 @@ void vanvan::prepare_frame(void) {
     spr.color = sprite_base_ptr[0x0ff1] & 63;
     spr.flags = sprite_base_ptr[0x0ff0] & 3;
 
-    // adjust sprite position on screen for upright screen
-    spr.x = 255 - 16 - sprite_base_ptr[0x1060];
+    // adjust sprite position on screen for upright screen; sprites 0-2
+    // one pixel left (MAME m_xoffsethack)
+    spr.x = 255 - 16 - sprite_base_ptr[0x1060] - (7 - idx < 3);
     spr.y = 16 + 256 - sprite_base_ptr[0x1061];
 
     if ((spr.code < 64) &&
@@ -138,90 +146,55 @@ void vanvan::prepare_frame(void) {
         (spr.x > -16) && (spr.x < 224)) {
 
       sprite[active_sprites++] = spr;
+
+      // MAME draws every sprite a second time 256 lines up: one below
+      // line 256 shows again at the top edge
+      if (spr.y > 256) {
+        spr.y -= 256;
+        sprite[active_sprites++] = spr;
+      }
     }
   }
 }
 
-// draw a single 8x8 tile
-void vanvan::blit_tile(short row, char col) {
-  // Van Van Car's visible area crops 2 tile rows on top and bottom
-  // (MAME visarea is 32 of the 36 native tile rows) -> leave a black
-  // margin here, matching the pattern used by ladybug.cpp for its
-  // own cropped tilemap.
-  if (row < 2 || row > 33) return;
-
-  unsigned short addr = tileaddr[row][col];
-  const unsigned short *tile = vanvan_tilemap[memory[addr]];
-  const unsigned short *colors = vanvan_colormap[memory[0x400 + addr] & 63];
-  unsigned short *ptr = frame_buffer + 8 * col;
-
-  // Pen 0 is hardwired to black in every color block of the real color
-  // PROM (checked the raw LUT bytes: entry 0 is always 0x0), yet the real
-  // cabinet's playfield background is a light gray. So that gray isn't
-  // coming from the tile color table at all - force it explicitly here
-  // instead of the ROM-derived black for pen 0.
-  const unsigned short VANVAN_BG_GRAY = 0x748c;
-  for (char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix = *tile++;
-    for (char c = 0; c < 8; c++, pix >>= 2) {
-      *ptr = (pix & 3) ? colors[pix & 3] : VANVAN_BG_GRAY;
-      ptr++;
-    }
-  }
-}
-
-void vanvan::blit_sprite(short row, unsigned char s) {
-  SpriteRows2bpp spr(vanvan_sprites[sprite[s].code], sprite[s].flags & 3);
-  const unsigned short *colors = vanvan_colormap[sprite[s].color & 63];
-
-  unsigned long mask = 0xffffffff;
-  if (sprite[s].x < 0)      mask <<= -2 * sprite[s].x;
-  if (sprite[s].x > 224-16) mask >>= (2 * (sprite[s].x - (224-16)));
-
-  short y_offset = sprite[s].y - 8 * row;
-
-  unsigned char lines2draw = 8;
-  if (y_offset < -8) lines2draw = 16 + y_offset;
-
-  unsigned short startline = 0;
-  if (y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
-  }
-
-  if (y_offset < 0)
-    spr.skip(-y_offset);
-
-  unsigned short *ptr = frame_buffer + sprite[s].x + 224 * startline;
-
-  for (char r = 0; r < lines2draw; r++, ptr += (224-16)) {
-    unsigned long pix = spr.next() & mask;
-    for (char c = 0; c < 16; c++, pix >>= 2) {
-      // Sprite pen 0 is ALWAYS transparent on Pac-Man hardware, regardless of
-      // what the color PROM stores for entry 0. Test the pen index, not the
-      // resolved RGB value: color blocks 10-15 have colors[0]=0x20 (non-zero
-      // near-black), so the old `if (col)` check drew pen-0 pixels as black
-      // stripes AND wrote them out of the framebuffer when a sprite clipped
-      // off-screen (x<0 / x>208) -> heap corruption -> StoreProhibited crash.
-      if (pix & 3) *ptr = colors[pix & 3];
-      ptr++;
-    }
-  }
-}
-
+// Tiles opaque, pen 0 light gray; then the 16x16 sprites (flipped at draw
+// time, black pens clear) on top. Rows 0, 1, 34 and 35 are outside the visible
+// area (MAME visarea: 32 of the 36 native tile rows) and stay black, tiles
+// and sprites (a sprite leaving the screen must not show in the margin).
 void vanvan::render_row(short row) {
-  for (char col = 0; col < 28; col++)
-    blit_tile(row, col);
-
-  // Same crop as blit_tile: rows 0-1 and 34-35 are outside the real
-  // cabinet's visible area. Sprites weren't excluded there before, so a
-  // sprite exiting the screen (e.g. the attract-mode car) kept being drawn
-  // into that margin instead of disappearing off-screen.
   if (row < 2 || row > 33) return;
+
+  const blit::Strip strip(frame_buffer, VANVAN_STRIP_W, 8 * row);
+
+  // Pen 0 of the PROM is black (dark red in color blocks 10-15, MAME
+  // draws it), yet the real cabinet's playfield background is a light
+  // gray: pen 0 of the tiles is that gray, not the PROM color.
+  uint16_t pal[4] = { VANVAN_BG_GRAY, 0, 0, 0 };
+  int palColor = -1;
+  for (int col = 0; col < 28; col++) {
+    unsigned short addr = tileaddr[row][col];
+    const int color = memory[0x400 + addr] & 63;
+    if (color != palColor) {
+      const unsigned short *colors = vanvan_colormap[color];
+      pal[1] = colors[1];
+      pal[2] = colors[2];
+      pal[3] = colors[3];
+      palColor = color;
+    }
+    const blit::Cells<uint16_t> tile = { vanvan_tilemap[memory[addr]], 8, 8 };
+    blit::rows(strip, tile, 8 * col, 0, 0, blit::LINES, FLIP_NONE, pal, blit::ALL);
+  }
 
   for (unsigned char s = 0; s < active_sprites; s++) {
-    if ((sprite[s].y < 8 * (row+1)) && ((sprite[s].y+16) > 8 * row))
-      blit_sprite(row, s);
+    const sprite_S &spr = sprite[s];
+    if (spr.y >= strip.top + blit::LINES || spr.y + 16 <= strip.top) continue;
+
+    // uint32_t[16] rows of 16 pixels = the same bytes as 2bpp cells. A pen
+    // is clear where its color is black (MAME transmask), pen 0 of color
+    // blocks 10-15 is dark red and drawn.
+    const blit::Cells<uint16_t> e = { (const uint16_t *)vanvan_sprites[spr.code], 16, 16 };
+    const unsigned short *colors = vanvan_colormap[spr.color & 63];
+    blit::draw(strip, e, spr.x, spr.y, spr.flags, colors, blit::opaqueByColor(colors, 4));
   }
 }
 

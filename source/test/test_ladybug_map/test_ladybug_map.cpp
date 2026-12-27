@@ -12,6 +12,7 @@
 #define ENABLE_LADYBUG
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/sn76489.cpp"
 #include "../../src/machines/tileaddr.cpp"
@@ -158,6 +159,39 @@ static void test_ladybug(void) {
   check<ladybug>("ladybug", nullptr, 12000, true, 0xd4313518);
 }
 
+#include "../frame_trace.h"
+
+// Sprites never cross the right edge or use flip x + y in the recorded
+// frames: after boot, this run cycles the flip bits of every active sprite
+// and puts one into the last block (x 200..215, right edge clip), with code
+// bit 8 and colors 0..15.
+static void forceLadybug(machineBase *, int n) {
+  if (n < 20) {
+    return;
+  }
+  for (int offs = 0x80; offs <= 0x380; offs += 0x40) {
+    for (int i = 0; i < 0x40 && memory[MEM_SPRITE_OFF + offs + i]; i += 4) {
+      uint8_t &b = memory[MEM_SPRITE_OFF + offs + i];
+      b = (uint8_t)((b & ~0x30) | (((i / 4 + n) & 3) << 4));
+    }
+  }
+  uint8_t *e = memory + MEM_SPRITE_OFF + 0x380;
+  e[0] = (uint8_t)(0xc0 | ((n & 3) << 4) | (n % 16));
+  e[1] = (uint8_t)(n * 13);
+  e[2] = (uint8_t)(n & 0x1f);
+  e[3] = (uint8_t)(n * 37);
+}
+
+// rendered frames, recorded before the shared blit code: 0x08eb8786, forced
+// 0x6dba8952 on the old render code and after the blit conversion (see the
+// commits of the MAME fixes for each fix's hash)
+static void test_frames(void) {
+  boot<ladybug>(nullptr);
+  checkFrames("ladybug", machine, frame_buffer, keys, 0x2448a8a6);
+  boot<ladybug>(nullptr);
+  checkFrames("ladybug forced", machine, frame_buffer, keys, 0x720d85ff, forceLadybug);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -173,6 +207,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_ladybug);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

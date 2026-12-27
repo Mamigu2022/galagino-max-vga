@@ -12,7 +12,9 @@ from romconv.core.errors import ConversionError
 from romconv.core.paths import default
 from romconv.games import (roadfighter, rocnrope, scregg, solomon, spacduel, starwars, tempest, thepit, timeplt,
                            tp84, trackfld, tutankhm, vanguard, vulgus, yiear, zaxxon)
+from romconv.games.namco import xevious
 from romconv.emit.write import write_bytes
+from romconv.gfx.cells import cell_words
 from romconv.gfx.color import prom_rgb_332_resnet, rgb565_swapped
 from romconv.hw import btime, segacrpt, snk6502
 
@@ -75,13 +77,25 @@ def test_roadfighter_decoding_and_palette():
     assert roadfighter._decode_konami_tile(rom, 0)[0][0] == 1
     rom[0x6000] = 0x80     # high half plane -> bit 2
     assert roadfighter._decode_konami_tile(rom, 0)[0][0] == 5
-    assert roadfighter._pack8([1, 2, 3, 4, 5, 6, 7, 8]) == 0x87654321
     pal = roadfighter._build_palette(bytes(32))
     assert len(pal) == 32 and pal[0] == 0
     assert roadfighter._boost_rgb(0, 0, 0) == (0, 0, 0)
     assert roadfighter._boost_rgb(255, 255, 255) == (255, 255, 255)
     spr = roadfighter._decode_konami_sprite(bytearray(0x8000), 0)
     assert len(spr) == 16 and len(spr[0]) == 16
+
+
+def test_roadfighter_cells():
+    # native tile pixel (y 2, x 1) -> panel row 6, pixel 2 (render_row: row = 7 - native x)
+    tile = [[0] * 8 for _ in range(8)]
+    tile[2][1] = 9
+    words = cell_words(roadfighter._panel_tile(tile), 4)
+    assert words == [0] * 6 + [9 << 8, 0]
+    # native sprite pixel (y 3, x 10) -> panel row 10, pixel 12 (column = 15 - native y)
+    spr = [[0] * 16 for _ in range(16)]
+    spr[3][10] = 7
+    words = cell_words(roadfighter._panel_sprite(spr), 4)
+    assert words[2 * 10 + 1] == 7 << 16 and sum(words) == 7 << 16
 
 
 def test_roadfighter_size_check(paths, log, make_zip):
@@ -128,10 +142,13 @@ def test_thepit_palette_and_rows():
 def test_timeplt_palette_and_packing():
     pal = timeplt._convert_palette(bytes([0xff] * 32), bytes([0xff] * 32))
     assert pal[0] == rgb565_swapped(255, 255, 255)
-    tiles = timeplt._convert_tiles(bytes(16 * 4))
+    # native pixel (row 0, column 0) turns into panel line 0, last pixel
+    tiles = timeplt._convert_tiles(bytes([0x80]) + bytes(16 * 4 - 1))
     assert len(tiles) == 4 and len(tiles[0]) == 8
-    sprites = timeplt._convert_sprites(bytes(64 * 2))
+    assert cell_words(tiles[0], 2) == [1 << 14] + [0] * 7
+    sprites = timeplt._convert_sprites(bytes([0x08]) + bytes(64 * 2 - 1))
     assert len(sprites) == 2 and len(sprites[0]) == 16
+    assert cell_words(sprites[0], 2) == [0, 2 << 14] + [0] * 30
     chars, sprs = timeplt._build_colormap(list(range(32)), bytes(256), bytes(256))
     assert chars[0] == 16 and sprs[0] == 0
 
@@ -211,3 +228,13 @@ def test_szaxxon_decrypt_matches_mame():
     data, ops = segacrpt.decrypt(rom, segacrpt.TABLE_315_5013)
     assert hashlib.sha1(data).hexdigest() == "879e5748b05d7241f2b4cbbcd9ff8d7a445ad9db"
     assert hashlib.sha1(ops).hexdigest() == "4326b37e30f54e59938404e44b2f4a53a35d0a07"
+
+
+def test_xevious_fg_cells():
+    # MAME char 1, row 1, x 1 -> panel row 1, pixel 6; cells decode back to pen 1 there
+    data = bytearray(0x1000)
+    data[8 + 1] = 0x40
+    tiles = xevious._decode_fg(bytes(data))
+    assert len(tiles) == 512 and len(tiles[0]) == 8 and len(tiles[0][0]) == 8
+    assert tiles[1][1][6] == 1 and sum(map(sum, tiles[1])) == 1 and not any(map(any, tiles[0]))
+    assert cell_words(tiles[1], 2) == [0, 1 << 12, 0, 0, 0, 0, 0, 0]

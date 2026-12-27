@@ -16,6 +16,7 @@
 #define ENABLE_GYRUSS
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/cpus/i8048/i8048.c"
@@ -198,7 +199,7 @@ static void check(int frames, bool play, uint32_t expect, uint32_t expectVideo) 
 
 static void test_main_side(void) {
   check(6000, false, 0xa73f3a63, 0x979f1433);
-  check(12000, true, 0x7b96183c, 0xe1ddd251);
+  check(12000, true, 0x7b96183c, 0x798b147a);
 }
 
 // The audio Z80 runs its program (never off the ROM), takes the main CPU's
@@ -238,6 +239,26 @@ static void test_audio_side(void) {
     TEST_ASSERT_FALSE(machine->sound_irq);
   }
 }
+
+#include "../frame_trace.h"
+
+// The game flips sprites every way and moves them off the left, right and
+// bottom edge, but never flips a tile: this run forces every tile flip
+// combination in color RAM.
+static void forceTileFlips(machineBase *, int n) {
+  for (int a = 0; a < 0x400; a++) {
+    memory[gyruss::CRAM + a] = (memory[gyruss::CRAM + a] & 0x3f) | (n & 3) << 6;
+  }
+}
+
+// rendered frames, recorded before the shared blit code; re-recorded when
+// the priority tiles (color RAM bit 0x10) moved over the sprites
+static void test_frames(void) {
+  boot();
+  checkFrames("gyruss", machine, frame_buffer, keys, 0x5032a66f);
+  boot();
+  checkFrames("gyruss forced", machine, frame_buffer, keys, 0xa3ea9103, forceTileFlips);
+}
 #endif
 
 int main(int, char **) {
@@ -245,6 +266,7 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_main_side);
   RUN_TEST(test_audio_side);
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }
