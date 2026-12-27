@@ -9,7 +9,7 @@
 // (many sprites) showed black lines. The scanout is the frame clock, the
 // render follows the beam one pass behind: submit() overwrites a strip once
 // the current pass has read it, the next pass shows it, so a slow render
-// does not tear.
+// does not tear. DVI_ROTATE does: every line reads all rows.
 //
 //   main task (video core)                DMA IRQ (emulation core, scanout)
 //   renderRow -> submit() --framebuffer--> line(): row, lineDone(): beam
@@ -23,6 +23,7 @@
 
 #include <stdint.h>
 #include "../../../config.h"
+#include "../../video_width.h"
 #include "dvi_line.h"
 
 namespace hal {
@@ -30,13 +31,13 @@ namespace hal {
 class DviVideo {
 public:
   // game pixels available: the whole screen at 1x, half of it at 2x
-  // (rows scale 1.5x at least: 480 / 1.5 = 320)
+  // (rows scale 1.5x at least: 480 / 1.5 = 320), rotated 480 x 640 halved
   enum : uint16_t {
-    CANVAS_W = DVI_SCALE == 1 ? 640 : 320,
+    CANVAS_W = DVI_ROTATE ? 240 : DVI_SCALE == 1 ? 640 : 320,
     CANVAS_H = DVI_SCALE == 1 ? 480 : 320
   };
-  // widest strip (video_width.h), the framebuffer row width
-  enum : uint16_t { MAX_WIDTH = 256 };
+  // widest strip
+  enum : uint16_t { MAX_WIDTH = VIDEO_MAX_WIDTH };
 
   void begin();
   // framebuffer mode, picture `width` x 288 scaled (leaves native mode)
@@ -88,6 +89,8 @@ public:
   // dvi::line2x), mirrored by `flip`. NATIVE: ring row `a` at 1x. LATE:
   // native strip not written yet, black. `width` pixels; lineDone() once
   // the pixels are copied, so the video core may reuse the rows.
+  // DVI_ROTATE: PICTURE is one framebuffer column as a row of 288 pixels
+  // (`a` == `b`, `q` 0, no flip), `row` 288 on the last picture line, else 0.
   struct Line {
     enum class Kind : uint8_t { BORDER, PICTURE, NATIVE, LATE };
     Kind kind;
