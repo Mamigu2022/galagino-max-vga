@@ -12,6 +12,7 @@
 #define ENABLE_POOYAN
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
@@ -163,6 +164,14 @@ static void test_pooyan(void) {
   check<pooyan>("pooyan", nullptr, 12000, true, 0xdbf3719d);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<pooyan>(nullptr);
+  checkFrames("pooyan", machine, frame_buffer, keys, 0x1b3ab974);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -178,6 +187,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_pooyan);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

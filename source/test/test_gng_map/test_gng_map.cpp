@@ -12,6 +12,7 @@
 #define ENABLE_GNG
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/cpus/m6502/m6502.c"
@@ -173,6 +174,33 @@ static void test_gng(void) {
   check<gng>("gng", &gng_arena_plan, 12000, true, 0x41381c91);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<gng>(&gng_arena_plan);
+  checkFrames("gng", machine, frame_buffer, keys, 0xad385a63);
+}
+
+// paths the frames above miss: bg flip y, native y scroll phases, char
+// flip y
+static void forceFlips(machineBase *m, int n) {
+  ((gng *)m)->vblank.publish([n](gng::VideoState &v) {
+    v.scroll_y = (uint16_t)(n * 5);
+    for (int i = n % 3; i < 0x400; i += 3) {
+      v.bg[0x400 + i] ^= ATTR_FLIPY;
+    }
+  });
+  for (int i = n % 5; i < 0x400; i += 5) {
+    memory[gng::FG_ATTR + i] ^= ATTR_FLIPY;
+  }
+}
+
+static void test_frames_forced(void) {
+  boot<gng>(&gng_arena_plan);
+  checkFrames("gng forced", machine, frame_buffer, keys, 0x59271dc5, forceFlips);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -188,6 +216,8 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_gng);
+  RUN_TEST(test_frames);
+  RUN_TEST(test_frames_forced);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

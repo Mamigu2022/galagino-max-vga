@@ -13,11 +13,13 @@
 #define ENABLE_TRON
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #define MCR_Z80_TABLES_INCLUDED
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/mcr/mcr_ssio.cpp"
 #include "../../src/machines/mappedZ80.cpp"
+#include "../../src/machines/mcr/mcr_board.cpp"
 #include "../../src/machines/tron/tron.cpp"
 #endif
 

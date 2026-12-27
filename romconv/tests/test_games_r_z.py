@@ -105,8 +105,7 @@ def test_rocnrope_helpers():
 
 def test_solomon_formats():
     assert solomon._bytes_body(bytes(range(17))).count("\n") == 1
-    assert solomon._sprites_body([[[1, 2]]]) == "  {{0x00000001,0x00000002}}"
-    assert len(solomon._decode_tiles(bytes(0x10000))) == 2048 * 8
+    assert len(solomon._decode_tiles(bytes(0x10000))) == 2048
     assert len(solomon._decode_sprites(bytes(0x10000))) == 512
 
 
@@ -141,15 +140,8 @@ def test_trackfld_and_yiear_palettes():
     assert trackfld._palette(bytes([0, 0xff]))[0] == 0
     # yiear: red/green as 0x21/0x47/0x97, blue 0x52/0xad
     assert yiear._palette(bytes([0xff]))[0] == rgb565_swapped(255, 255, 0x52 + 0xad)
-    count, words = trackfld._decode_tiles(bytes(32 * 3))
-    assert count == 3 and len(words) == 24
-
-
-def test_vulgus_line_packing():
-    tile = [[(x + y) & 15 for x in range(16)] for y in range(16)]
-    words = vulgus._lines16([tile])
-    assert len(words) == 32
-    assert words[0] == sum(tile[k][0] << (4 * k) for k in range(8))
+    tiles = trackfld._decode_tiles(bytes(32 * 3))
+    assert len(tiles) == 3 and len(tiles[0]) == 8
 
 
 def test_tutankhm_missing_member(paths, log, make_zip):

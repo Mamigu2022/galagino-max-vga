@@ -13,6 +13,7 @@
 #define SCOTRSHT_Z80_TABLES_INCLUDED
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/ay8910.cpp"
@@ -173,6 +174,14 @@ static void test_scotrsht(void) {
   check<scotrsht>("scotrsht", &scotrsht_arena_plan, 12000, true, 0x80f02ed4);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<scotrsht>(&scotrsht_arena_plan);
+  checkFrames("scotrsht", machine, frame_buffer, keys, 0xc62d43c3);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -188,6 +197,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_scotrsht);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

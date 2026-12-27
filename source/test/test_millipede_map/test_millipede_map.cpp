@@ -13,10 +13,12 @@
 #define ENABLE_MILLIPEDE
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"  // machineBase::reset
 #include "../../src/cpus/m6502/m6502.c"
 #define private public
 #define protected public
+#include "../../src/machines/centipede/centipede_board.cpp"
 #include "../../src/machines/millipede/millipede.cpp"
 #undef private
 #undef protected
@@ -119,12 +121,21 @@ static void test_millipede(void) {
   TEST_ASSERT_EQUAL_HEX32(0x146c412f, attract2);
   TEST_ASSERT_EQUAL_HEX32(0x3ab6bb65, play);
 }
+
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot();
+  checkFrames("millipede", machine, frame_buffer, keys, 0x57f02a6d);
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_millipede);
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }

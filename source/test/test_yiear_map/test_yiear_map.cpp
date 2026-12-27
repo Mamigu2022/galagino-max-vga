@@ -12,6 +12,7 @@
 #define ENABLE_YIEAR
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/sn76489.cpp"
@@ -120,12 +121,21 @@ static void test_yiear(void) {
   check(6000, false, 0x60cd6dc8);
   check(12000, true, 0xa2ba72a7);
 }
+
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot();
+  checkFrames("yiear", machine, frame_buffer, keys, 0xd998b8fd);
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_yiear);
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }

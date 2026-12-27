@@ -115,10 +115,11 @@ def test_motorace_prom_colors():
 
 
 def test_mpatrol_decoding_helpers():
-    assert len(mpatrol._decode_chars(bytes(0x2000))) == 512 * 8
-    assert len(mpatrol._decode_sprites(bytes(0x4000))) == 128 * 16
+    assert len(mpatrol._decode_chars(bytes(0x2000))) == 512
+    assert len(mpatrol._decode_sprites(bytes(0x4000))) == 128
     # background decode needs the 0xff fill to be solid pen 3 below row 64
-    assert len(mpatrol._decode_bg(bytes(0x1000))) == 64 * 64
+    bg = mpatrol._decode_bg(bytes(0x1000))
+    assert len(bg) == 64 and len(bg[0]) == 256
     pals = mpatrol._palettes([0] * 512, [0xff] * 32, [0] * 32)
     assert pals[0][0] == (0, 0, 0) and pals[1][0] == (255, 255, 255)
 
@@ -163,6 +164,24 @@ def test_phoenix_palette_and_tiles():
     assert palette == [rgb565_swapped(0, 0, 0)] * 256
     out = phoenix._decode_tile_pens(bytes([0x01] + [0] * 2047), bytes([0x01] + [0] * 2047))
     assert len(out) == 0x4000 and out[0] == 3
+
+
+def test_phoenix_tile_rows_keep_pixel_0():
+    p0 = bytearray(2048)
+    p0[1] = p0[2] = 0x01  # tile 0, rows 1 and 2: pixel 0 set
+    out = phoenix._decode_tile_pens(bytes(p0), bytes(2048))
+    assert out[1 << 3] == 1 and out[2 << 3] == 1
+
+
+def test_phoenix_panel_tiles():
+    # the old render drew pens[code][7 - c][r] at panel row r, column c of a tile
+    pens = bytes((i * 7) & 3 for i in range(0x4000))
+    tiles = phoenix._panel_tiles(pens)
+    assert len(tiles) == 256
+    for code in (0, 1, 255):
+        for r in range(8):
+            for c in range(8):
+                assert tiles[code][r][c] == pens[(code << 6) + (7 - c) * 8 + r]
 
 
 def test_pleiads_sim_patch_and_palette():

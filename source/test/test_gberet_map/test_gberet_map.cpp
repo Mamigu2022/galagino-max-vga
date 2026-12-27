@@ -14,6 +14,7 @@
 #define ENABLE_MRGOEMON
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/sn76489.cpp"
 #define private public
@@ -166,6 +167,16 @@ static void test_mrgoemon(void) {
   check<mrgoemon>("mrgoemon", &mrgoemon_arena_plan, 12000, true, 0xe6bb6006);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<gberet>(nullptr);
+  checkFrames("gberet", machine, frame_buffer, keys, 0xb86632bb);
+  boot<mrgoemon>(&mrgoemon_arena_plan);
+  checkFrames("mrgoemon", machine, frame_buffer, keys, 0x43c0dcc3);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -184,6 +195,7 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_gberet);
   RUN_TEST(test_mrgoemon);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

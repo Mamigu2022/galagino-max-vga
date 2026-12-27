@@ -12,6 +12,7 @@
 #define ENABLE_CIRCUSC
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/sn76489.cpp"
@@ -171,12 +172,21 @@ static void test_circusc(void) {
   check<circusc>("circusc", nullptr, 12000, true, 0x404a468d);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<circusc>(nullptr);
+  checkFrames("circusc", machine, frame_buffer, keys, 0x46e92631);
+}
+
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_circusc);
+  RUN_TEST(test_frames);
 #endif
   return UNITY_END();
 }

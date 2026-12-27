@@ -12,6 +12,7 @@
 #define ENABLE_TP84
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/sn76489.cpp"
@@ -172,6 +173,14 @@ static void test_tp84(void) {
   check<tp84>("tp84", nullptr, 12000, true, 0x18599be7);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<tp84>(nullptr);
+  checkFrames("tp84", machine, frame_buffer, keys, 0x4c956995);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -187,6 +196,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_tp84);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

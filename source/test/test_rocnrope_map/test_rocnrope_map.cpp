@@ -12,6 +12,7 @@
 #define ENABLE_ROCNROPE
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/ay8910.cpp"
@@ -170,6 +171,14 @@ static void test_rocnrope(void) {
   check<rocnrope>("rocnrope", nullptr, 12000, true, 0xecb13b31);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<rocnrope>(nullptr);
+  checkFrames("rocnrope", machine, frame_buffer, keys, 0x9f33d21f);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -185,6 +194,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_rocnrope);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

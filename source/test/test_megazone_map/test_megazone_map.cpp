@@ -12,6 +12,7 @@
 #define ENABLE_MEGAZONE
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/cpus/i8048/i8048.c"
@@ -177,6 +178,25 @@ static void test_megazone(void) {
   check<megazone>("megazone", nullptr, 12000, true, 0xd4434863);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<megazone>(nullptr);
+  checkFrames("megazone", machine, frame_buffer, keys, 0xab949c13);
+}
+
+// native Y scroll (scroll_x), 0 in the frames above: a new value per
+// rendered frame, odd steps so every tile phase shows
+static void forceScroll(machineBase *m, int n) {
+  ((megazone *)m)->vblank.publish([n](megazone::VideoState &s) { s.scroll_x = (uint8_t)(n * 5); });
+}
+
+static void test_frames_scroll(void) {
+  boot<megazone>(nullptr);
+  checkFrames("megazone scroll", machine, frame_buffer, keys, 0x4ffa717a, forceScroll);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -192,6 +212,8 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_megazone);
+  RUN_TEST(test_frames);
+  RUN_TEST(test_frames_scroll);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

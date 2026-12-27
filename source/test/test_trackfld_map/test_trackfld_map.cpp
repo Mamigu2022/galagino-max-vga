@@ -12,6 +12,7 @@
 #define ENABLE_TRACKFLD
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/sn76489.cpp"
@@ -170,6 +171,14 @@ static void test_trackfld(void) {
   check<trackfld>("trackfld", nullptr, 12000, true, 0xfbf5b37a);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<trackfld>(nullptr);
+  checkFrames("trackfld", machine, frame_buffer, keys, 0x52c57bed);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -185,6 +194,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_trackfld);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

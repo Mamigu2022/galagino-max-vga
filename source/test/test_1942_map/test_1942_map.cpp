@@ -12,6 +12,7 @@
 #define ENABLE_1942
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/z80/Z80.c"
 #include "../../src/emulation/ay8910.cpp"
 #include "../../src/machines/tileaddr.cpp"
@@ -162,6 +163,14 @@ static void test__1942(void) {
   check<_1942>("_1942", &_1942_arena_plan, 12000, true, 0xae7cc745);
 }
 
+#include "../frame_trace.h"
+
+// rendered frames, recorded before the cells / blit change
+static void test_frames(void) {
+  boot<_1942>(&_1942_arena_plan);
+  checkFrames("_1942", machine, frame_buffer, keys, 0x0a72ba0c);
+}
+
 #ifdef LED_PIN
 #include "../led_trace.h"
 
@@ -177,6 +186,7 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test__1942);
+  RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif
