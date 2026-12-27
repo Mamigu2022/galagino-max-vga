@@ -39,7 +39,7 @@ public:
   mpatrol();
 
   uint8_t machineType() override { return MCH_MPATROL; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
   // Native ROT0 240x252, shown 1:1 on the portrait panel.
   const int renderWidth()  override { return mpatrol_video::OUT_WIDTH; }
   const int renderBuffer() override { return mpatrol_video::OUT_WIDTH * 2 * 8; }
@@ -95,7 +95,6 @@ private:
   uint8_t snd_port1;
   uint8_t snd_port2;
   uint8_t ay_addr[2];
-  uint8_t ay_regs[2][16];
   int nmi_cycle_cnt;
 #ifdef LED_PIN
 #endif
@@ -108,9 +107,9 @@ private:
   const unsigned short (*bgs)[mpatrol_video::BG_HALF_WORDS] = nullptr;  // left, right half per image
 
 private:
-  static const uint8_t AY_INC = 5;
+  static const uint32_t AY_CLOCK = 894886;
   static const uint8_t AY_GAIN = 5;
-  Ay8910 ay[2] = {Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[2] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 #endif // GAME_MPATROL

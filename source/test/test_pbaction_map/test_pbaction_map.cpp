@@ -20,6 +20,8 @@
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
 #include "../../src/machines/pbaction/pbaction.cpp"
+#include "../ay_state.h"
+#include "../audio_range.h"
 #undef private
 #undef protected
 #endif
@@ -127,7 +129,9 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   h = hash(h, &m->coinBackup, sizeof(m->coinBackup));
   h = hash(h, &m->coinFrameCounter, sizeof(m->coinFrameCounter));
   (void)m;
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  uint8_t soundregs[SOUNDREGS_SIZE];
+  aySoundregs(m->ay, soundregs, WITH_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M>
@@ -182,12 +186,18 @@ static void test_leds(void) {
   checkLeds("pbaction", machine, keys, pbaction::MENU_LEDS, 0x1a82bd3d, 0x891ee4c2);
 }
 #endif
+
+static void test_audio_range(void) {
+  pbaction *m = boot<pbaction>(&pbaction_arena_plan);
+  checkAudioRange(m, m->ay);
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_pbaction);
+  RUN_TEST(test_audio_range);
   RUN_TEST(test_frames);
 #ifdef LED_PIN
   RUN_TEST(test_leds);

@@ -34,7 +34,7 @@ public:
 
   uint8_t machineType()    override { return MCH_MOTORACE; }
   bool useRowBlend() override { return true; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
   signed char useVideoHalfRate() override { return 0; }
   //bool hasOpaqueBG()           override { return true;  } // BG scroll opaco (no memset richiesto)
 
@@ -125,7 +125,6 @@ private:
   unsigned char snd_port1;
   unsigned char snd_port2;
   unsigned char ay_addr[2];
-  unsigned char ay_regs[2][16];
 
   // Cached: hot path reads these per access; data() checks the cache on every call.
   const unsigned char *rom_ptr = nullptr;
@@ -135,9 +134,9 @@ private:
   Z80Map map;
 
 private:
-  static const uint8_t AY_INC = 5;
+  static const uint32_t AY_CLOCK = 894886;
   static const uint8_t AY_GAIN = 5;
-  Ay8910 ay[2] = {Ay8910(AY_INC, AY_GAIN, Ay8910::NO_NOISE), Ay8910(AY_INC, AY_GAIN, Ay8910::NO_NOISE)};
+  Ay8910 ay[2] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 // Global pointer per callback M6803

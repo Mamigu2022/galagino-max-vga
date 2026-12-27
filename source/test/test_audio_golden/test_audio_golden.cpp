@@ -44,15 +44,15 @@ static const uint32_t SAMPLE_NIBBLES = 400;  // < 2 * (SAMPLE_BYTES - 2)
 
 // recorded 2026-10-15 from the pre-refactoring Audio; the four SN hashes
 // re-recorded when the SN script moved to port bytes (Sn76489::write)
-static const uint32_t GOLDEN_AY_FROGGER = 0x25013ded;   // 2026-10-25: noise fix, low-pass (#170)
-static const uint32_t GOLDEN_AY_BOMBJACK = 0xaf83f23d;  // 2026-10-25: noise fix, low-pass (#170)
-static const uint32_t GOLDEN_AY_GYRUSS = 0xbe25ca38;    // 2026-10-25: noise fix, low-pass (#170)
-static const uint32_t GOLDEN_AY_MOTORACE = 0xc38ffd2d;  // 2026-10-24: MAME envelope
-static const uint32_t GOLDEN_AY_FM_1943 = 0xc0b885a1;   // 2026-10-25: noise fix, low-pass (#170)
-static const uint32_t GOLDEN_SN_MRDO = 0x9b140038;    // 2026-10-16: exact 4 MHz
-static const uint32_t GOLDEN_SN_TP84 = 0xc7c6d55f;    // 2026-10-16: exact 2 MHz
-static const uint32_t GOLDEN_SN_REGULUS = 0x422c64d8; // 2026-10-16: exact 2 + 4 MHz
-static const uint32_t GOLDEN_SN_GBERET = 0x85b40557;
+static const uint32_t GOLDEN_AY_FROGGER = 0x40a5f724;  // 2026-12-25: AY envelope restarts on every shape write
+static const uint32_t GOLDEN_AY_BOMBJACK = 0x57043160;  // 2026-12-25: AY envelope restarts on every shape write
+static const uint32_t GOLDEN_AY_GYRUSS = 0xfe9ef87b;  // 2026-12-25: AY envelope restarts on every shape write
+static const uint32_t GOLDEN_AY_MOTORACE = 0x50c6fdcd;  // 2026-12-25: AY envelope restarts on every shape write
+static const uint32_t GOLDEN_AY_FM_1943 = 0x4ea23ccd;  // 2026-12-25: AY envelope restarts on every shape write
+static const uint32_t GOLDEN_SN_MRDO = 0x1cd1a502;  // 2026-12-25: 2 dB volume steps
+static const uint32_t GOLDEN_SN_TP84 = 0xffc70be3;  // 2026-12-25: 2 dB volume steps
+static const uint32_t GOLDEN_SN_REGULUS = 0x973cb317;  // 2026-12-25: 2 dB volume steps
+static const uint32_t GOLDEN_SN_GBERET = 0x406f5515;  // 2026-12-25: 2 dB volume steps
 static const uint32_t GOLDEN_NAMCO_PACMAN = 0x3807797a;
 static const uint32_t GOLDEN_NAMCO15XX_MAPPY = 0xdd0ba59e;
 static const uint32_t GOLDEN_POKEY_CENTIPEDE = 0xb61a23c4;
@@ -185,8 +185,15 @@ static void pokeRegs(uint8_t *regs, int span, const uint8_t *mask, int mask_len,
 
 static const uint8_t AY_MASK[16] = {0xff, 0x0f, 0xff, 0x0f, 0xff, 0x0f, 0x1f, 0x3f,
                                     0x1f, 0x1f, 0x1f, 0xff, 0xff, 0x1f, 0x00, 0x00};
+static Ay8910 *ay_target;  // chips of the running AY scenario
 static int ay_chips;
-static void pokeAy(machineBase *m, int) { pokeRegs(m->soundregs, 16 * ay_chips, AY_MASK, 16, 6); }
+static void pokeAy(machineBase *, int) {
+  for (int k = 0; k < 6; k++) {
+    const int r = rnd() % (Ay8910::REG_COUNT * ay_chips);
+    const int reg = r % Ay8910::REG_COUNT;
+    ay_target[r / Ay8910::REG_COUNT].write(reg, rnd() & AY_MASK[reg]);
+  }
+}
 
 static Sn76489 *sn_target;  // chips of the running SN scenario
 static int sn_chips;
@@ -282,31 +289,31 @@ void setUp(void) {
 }
 void tearDown(void) {}
 
-// as frogger: 1 chip, 9, 11
+// as frogger: 1 chip
 class AyFrogger : public machineBase {
 public:
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
-  Ay8910 ay[1] = {Ay8910(9, 11)};
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
+  Ay8910 ay[1] = {Ay8910(1789772, 11)};
 };
 
 class AyBombjack : public machineBase {
 public:
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
-  Ay8910 ay[3] = {Ay8910(8, 4), Ay8910(8, 4), Ay8910(8, 4)};
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
+  Ay8910 ay[3] = {Ay8910(1500000, 4), Ay8910(1500000, 4), Ay8910(1500000, 4)};
 };
 
 class AyGyruss : public machineBase {
 public:
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
-  Ay8910 ay[5] = {Ay8910(9, 3, Ay8910::NO_PERIOD0_ENV), Ay8910(9, 3, Ay8910::NO_PERIOD0_ENV),
-                  Ay8910(9, 3, Ay8910::NO_PERIOD0_ENV), Ay8910(9, 3, Ay8910::NO_PERIOD0_ENV),
-                  Ay8910(9, 3, Ay8910::NO_PERIOD0_ENV)};
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
+  Ay8910 ay[5] = {Ay8910(1789772, 3), Ay8910(1789772, 3),
+                  Ay8910(1789772, 3), Ay8910(1789772, 3),
+                  Ay8910(1789772, 3)};
 };
 
 class AyMotorace : public machineBase {
 public:
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
-  Ay8910 ay[2] = {Ay8910(5, 5, Ay8910::NO_NOISE), Ay8910(5, 5, Ay8910::NO_NOISE)};
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
+  Ay8910 ay[2] = {Ay8910(894886, 5), Ay8910(894886, 5)};
 };
 
 // as 1943: YM2203 FM part plus SSG, clipped
@@ -315,40 +322,45 @@ public:
   void renderAudio(int16_t *out, int n) override {
     int16_t ssg[AUDIO_CHUNK];
     saw(phase, out, n);
-    Ay8910::renderBank(ay, soundregs, ssg, n);
+    Ay8910::renderBank(ay, ssg, n);
     audioAdd(out, ssg, n);
     audioClampAll(out, n, AUDIO_MAX);
   }
-  Ay8910 ay[2] = {Ay8910(4, 5), Ay8910(4, 5)};
+  Ay8910 ay[2] = {Ay8910(1500000, 5, Ay8910::LOG_VOLUME), Ay8910(1500000, 5, Ay8910::LOG_VOLUME)};
   uint32_t phase = 0;
 };
 
 static void test_ay_frogger(void) {
   AyFrogger m;
+  ay_target = m.ay;
   ay_chips = 1;
   TEST_ASSERT_EQUAL_HEX32(GOLDEN_AY_FROGGER, run("ay_frogger", &m, pokeAy));
 }
 
 static void test_ay_bombjack(void) {
   AyBombjack m;
+  ay_target = m.ay;
   ay_chips = 3;
   TEST_ASSERT_EQUAL_HEX32(GOLDEN_AY_BOMBJACK, run("ay_bombjack", &m, pokeAy));
 }
 
 static void test_ay_gyruss(void) {
   AyGyruss m;
+  ay_target = m.ay;
   ay_chips = 5;
   TEST_ASSERT_EQUAL_HEX32(GOLDEN_AY_GYRUSS, run("ay_gyruss", &m, pokeAy));
 }
 
 static void test_ay_motorace(void) {
   AyMotorace m;
+  ay_target = m.ay;
   ay_chips = 2;
   TEST_ASSERT_EQUAL_HEX32(GOLDEN_AY_MOTORACE, run("ay_motorace", &m, pokeAy));
 }
 
 static void test_ay_fm_1943(void) {
   AyFm1943 m;
+  ay_target = m.ay;
   ay_chips = 2;
   TEST_ASSERT_EQUAL_HEX32(GOLDEN_AY_FM_1943, run("ay_fm_1943", &m, pokeAy));
 }
@@ -579,6 +591,7 @@ static void test_menu_silent(void) {
 // mute is applied by the sink for every machine
 static void test_mute(void) {
   AyFrogger m;
+  ay_target = m.ay;
   ay_chips = 1;
   TEST_ASSERT_EQUAL_HEX32(silenceHash(), run("mute", &m, pokeAy, true));
 }
@@ -617,39 +630,62 @@ static void test_zaxxon_init(void) {
 
 static void test_ay_init(void) {
   assertInitIndependent<Ay8910>(
-      [](void *p) { return new (p) Ay8910(8, 7); },
-      [](Ay8910 &ay, int16_t *out) { ay.render(AY_REGS, out, AUDIO_CHUNK); });
+      [](void *p) {
+        Ay8910 *ay = new (p) Ay8910(1500000, 7);
+        for (int r = 0; r < Ay8910::REG_COUNT; r++) {
+          ay->write(r, AY_REGS[r]);
+        }
+        return ay;
+      },
+      [](Ay8910 &ay, int16_t *out) { ay.render(out, AUDIO_CHUNK); });
 }
+
+static const uint32_t YM_CLOCK = 1500000;
 
 // a YM2203 driven through its port renders like an Ay8910 given the same
 // registers; data to FM registers ($10 and up) reaches the FM part only
 static void test_ym2203_port(void) {
   static Ym2203Fm fm;  // large: keep off the stack
   fm.reset();
-  Ym2203 ym(4, 5, &fm);
-  Ay8910 ay(4, 5);
-  uint8_t regs[Ay8910::REG_COUNT] = {};
+  Ym2203 ym(YM_CLOCK, 5, &fm);
+  Ay8910 ay(YM_CLOCK / 2, 5);
   rng = SCRIPT_SEED;
   for (int chunk = 0; chunk < 200; chunk++) {
     for (int k = 0; k < 6; k++) {
-      const uint8_t reg = rnd() % 0x30;  // SSG and FM registers
+      const uint8_t reg = rnd() % 0x2d;  // SSG and FM registers, not the prescaler
       const uint8_t value = rnd();
       ym.writeAddress(reg);
       ym.writeData(value);
       if (reg < Ay8910::REG_COUNT) {
-        regs[reg] = value;
+        ay.write(reg, value);
       }
     }
     int16_t a[AUDIO_CHUNK], b[AUDIO_CHUNK];
     ym.renderSsg(a, AUDIO_CHUNK);
-    ay.render(regs, b, AUDIO_CHUNK);
+    ay.render(b, AUDIO_CHUNK);
     TEST_ASSERT_EQUAL_INT16_ARRAY(b, a, AUDIO_CHUNK);
+  }
+}
+
+// a shape written twice restarts the SSG envelope
+static void test_ym2203_envelope_restart(void) {
+  static const uint8_t DECAY[][2] = {{7, 0x3e}, {8, 0x10}, {11, 1}, {12, 0}, {13, 0x09}};
+  Ym2203 ym(YM_CLOCK, 5);
+  int16_t out[AUDIO_CHUNK];
+  for (int round = 0; round < 2; round++) {
+    for (const uint8_t *w : DECAY) {
+      ym.writeAddress(w[0]);
+      ym.writeData(w[1]);
+    }
+    ym.renderSsg(out, AUDIO_CHUNK);
+    TEST_ASSERT_NOT_EQUAL(0, out[0]);
+    TEST_ASSERT_EQUAL_INT16(0, out[AUDIO_CHUNK - 1]);
   }
 }
 
 // without an FM part, FM writes are dropped (commando, gng)
 static void test_ym2203_no_fm(void) {
-  Ym2203 ym(4, 5);
+  Ym2203 ym(YM_CLOCK, 5);
   ym.writeAddress(0x28);  // FM key on
   ym.writeData(0xf0);
   int16_t out[AUDIO_CHUNK];
@@ -662,7 +698,7 @@ static void test_ym2203_no_fm(void) {
 static void test_ym2203_init(void) {
   assertInitIndependent<Ym2203>(
       [](void *p) {
-        Ym2203 *y = new (p) Ym2203(4, 5);
+        Ym2203 *y = new (p) Ym2203(YM_CLOCK, 5);
         for (uint8_t r = 0; r < Ay8910::REG_COUNT; r++) {
           y->writeAddress(r);
           y->writeData(AY_REGS[r]);
@@ -800,7 +836,41 @@ static void snPitch(int inc, double clock) {
 }
 
 static void test_sn_pitch_4mhz(void) { snPitch(Sn76489::INC_4MHZ, 4000000.0); }
+static void test_sn_pitch_4100khz(void) { snPitch(Sn76489::INC_4100KHZ, 4100000.0); }
+static void test_sn_pitch_2500khz(void) { snPitch(Sn76489::INC_2500KHZ, 2500000.0); }
 static void test_sn_pitch_2mhz(void) { snPitch(Sn76489::INC_2MHZ, 2000000.0); }
+static void test_sn_pitch_1250khz(void) { snPitch(Sn76489::INC_1250KHZ, 1250000.0); }
+
+// a tone above 12 kHz cannot be heard on the board and would alias at 24 kHz:
+// silent. 4 MHz / 32 / 10 = 12.5 kHz, / 11 = 11.4 kHz. The noise is no tone
+static void test_sn_ultrasonic(void) {
+  static const struct {
+    uint8_t period;
+    int16_t want;
+  } TONES[] = {{1, 0}, {10, 0}, {11, 15 * 6}};
+  for (const auto &t : TONES) {
+    Sn76489 sn(Sn76489::INC_4MHZ);
+    sn.write(snLatch(2, false, t.period));
+    sn.write(0);
+    sn.write(snLatch(2, true, 0));
+    TEST_ASSERT_EQUAL_INT16(t.want, peak(sn));
+    sn.write(snLatch(2, true, 15));
+    sn.write(snLatch(3, false, 7));  // white noise, rate from tone 2
+    sn.write(snLatch(3, true, 0));
+    TEST_ASSERT_EQUAL_INT16(15 * 6, peak(sn));
+  }
+}
+
+// 2 dB per volume step (MAME sn76496 vol_table), 15 is off
+static void test_sn_volume_steps(void) {
+  for (int v = 0; v < 15; v++) {
+    Sn76489 sn(Sn76489::INC_4MHZ);
+    sn.write(snLatch(1, false, 0x0f));
+    sn.write(0x02);
+    sn.write(snLatch(1, true, v));
+    TEST_ASSERT_EQUAL_INT16(lround(15 * 6 * pow(10, -v / 10.0)), peak(sn));
+  }
+}
 
 // volume: latch sets it; a data byte after a volume latch sets it too (MAME)
 static void test_sn_write_volume(void) {
@@ -810,7 +880,7 @@ static void test_sn_write_volume(void) {
   sn.write(snLatch(1, true, 0));
   TEST_ASSERT_EQUAL_INT16(15 * 6, peak(sn));
   sn.write(10);  // data byte: volume 10
-  TEST_ASSERT_EQUAL_INT16(5 * 6, peak(sn));
+  TEST_ASSERT_EQUAL_INT16(9, peak(sn));
   sn.write(snLatch(1, true, 15));
   TEST_ASSERT_EQUAL_INT16(0, peak(sn));
 }
@@ -841,6 +911,103 @@ static void test_sn_write_noise_rates(void) {
   TEST_ASSERT_TRUE(t[0] > t[1] && t[1] > t[2]);
 }
 
+// shift register ticks per output sample at 4 MHz: 10.42; rate 0 shifts
+// every 32 ticks = 3.07 samples
+static const double NOISE_SHIFT = 32 * Sn76489::FRAC / (double)Sn76489::INC_4MHZ;
+
+// noise only, at full volume; n shifts of output, one value per shift
+static void noiseShifts(Sn76489 &sn, bool *bits, int n) {
+  int have = 0;
+  for (int i = 0; have < n; i += AUDIO_CHUNK) {
+    int16_t out[AUDIO_CHUNK];
+    sn.render(out, AUDIO_CHUNK);
+    // middle of shift `have`: the first one happens on sample 0
+    for (int at; have < n && (at = (int)((have + 0.5) * NOISE_SHIFT) - i) < AUDIO_CHUNK; have++) {
+      bits[have] = out[at] > 0;
+    }
+  }
+}
+
+// periodic noise (bit 2 clear): one bit circles through the 15 stages, a
+// pulse every 15 shifts (MAME sn76496.cpp in_noise_mode())
+static void test_sn_noise_periodic(void) {
+  static const int SHIFTS = 90;
+  static const int PERIOD = 15;
+  Sn76489 sn(Sn76489::INC_4MHZ);
+  sn.write(snLatch(3, false, 0));
+  sn.write(snLatch(3, true, 0));
+  bool bits[SHIFTS];
+  noiseShifts(sn, bits, SHIFTS);
+  int high = 0;
+  for (int i = 0; i < SHIFTS; i++) {
+    high += bits[i];
+    if (i >= PERIOD) {
+      TEST_ASSERT_EQUAL(bits[i - PERIOD], bits[i]);
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(SHIFTS / PERIOD, high);
+}
+
+// white noise: feedback from stages 0 and 1
+static void test_sn_noise_white(void) {
+  static const int SHIFTS = 90;
+  Sn76489 sn(Sn76489::INC_4MHZ);
+  sn.write(snLatch(3, false, 4));
+  sn.write(snLatch(3, true, 0));
+  bool bits[SHIFTS];
+  noiseShifts(sn, bits, SHIFTS);
+  for (int i = 15; i < SHIFTS; i++) {
+    TEST_ASSERT_EQUAL(bits[i - 15] != bits[i - 14], bits[i]);
+  }
+}
+
+// rate 3: the noise shifts every 2 * tone 2 period ticks. Periodic noise, one
+// pulse per 15 shifts, so the pitch shows the exact period
+static void noiseAfterTone2(int period, int ticks) {
+  static const int CHUNKS = 400;
+  Sn76489 sn(Sn76489::INC_4MHZ);
+  sn.write(snLatch(2, false, period & 0x0f));
+  sn.write(period >> 4);
+  sn.write(snLatch(3, false, 3));
+  sn.write(snLatch(3, true, 0));
+  const double want = 2.0 * CHUNKS * AUDIO_CHUNK * Sn76489::INC_4MHZ / Sn76489::FRAC / ticks / 15;
+  TEST_ASSERT_INT_WITHIN(2 + (int)(want * 0.005), (int)(want + 0.5), toggles(sn, CHUNKS));
+}
+
+static void test_sn_noise_tone2_period(void) {
+  static const int PERIODS[] = {20, 21, 22, 23, 47, 103};
+  for (int p : PERIODS) {
+    noiseAfterTone2(p, 2 * p);
+  }
+}
+
+// MAME: tone period 0 counts as 0x400
+static void test_sn_noise_tone2_period_0(void) { noiseAfterTone2(0, 2 * 0x400); }
+
+// every write of the noise register restarts the shift register, also with
+// the same value
+static void test_sn_noise_restart(void) {
+  static const int SHIFTS = 60;
+  static const uint8_t WHITE_NOISE = snLatch(3, false, 4);
+  Sn76489 sn(Sn76489::INC_4MHZ), once(Sn76489::INC_4MHZ);
+  Sn76489 *chips[2] = {&sn, &once};
+  bool first[SHIFTS], second[SHIFTS], running[SHIFTS];
+  for (int k = 0; k < 2; k++) {
+    chips[k]->write(WHITE_NOISE);
+    chips[k]->write(snLatch(3, true, 0));
+    noiseShifts(*chips[k], first, SHIFTS);
+  }
+  sn.write(WHITE_NOISE);
+  noiseShifts(sn, second, SHIFTS);
+  noiseShifts(once, running, SHIFTS);
+  int pulse = 0;  // the single bit needs 14 shifts to the output
+  while (pulse < SHIFTS && !second[pulse]) {
+    pulse++;
+  }
+  TEST_ASSERT_INT_WITHIN(1, 13, pulse);
+  TEST_ASSERT_TRUE(memcmp(second, running, sizeof(second)) != 0);
+}
+
 // hold: a note switched on and off between two renders still sounds,
 // at its loudest volume, for HOLD_RENDERS renders; without the flag it is lost
 static void test_sn_write_hold(void) {
@@ -855,6 +1022,40 @@ static void test_sn_write_hold(void) {
   }
   TEST_ASSERT_EQUAL_INT16(15 * 6, peak(held));
   TEST_ASSERT_EQUAL_INT16(0, peak(plain));
+}
+
+// hold is only for a note no render() has seen: one that is rewritten in
+// every chunk follows its volume and ends when it is switched off
+static void test_sn_hold_fade(void) {
+  static const uint8_t VOLUMES[] = {0, 5, 10};
+  Sn76489 held(Sn76489::INC_4MHZ, Sn76489::HOLD_SHORT_NOTES), plain(Sn76489::INC_4MHZ);
+  Sn76489 *chips[2] = {&held, &plain};
+  for (int k = 0; k < 2; k++) {
+    chips[k]->write(snLatch(0, false, 0x0f));
+    chips[k]->write(0x02);
+  }
+  for (uint8_t v : VOLUMES) {
+    held.write(snLatch(0, true, v));
+    plain.write(snLatch(0, true, v));
+    const int16_t want = peak(plain);
+    TEST_ASSERT_TRUE(want > 0);
+    TEST_ASSERT_EQUAL_INT16(want, peak(held));
+  }
+  held.write(snLatch(0, true, 15));
+  TEST_ASSERT_EQUAL_INT16(0, peak(held));
+}
+
+// a held note ends after 6 renders
+static void test_sn_hold_ends(void) {
+  Sn76489 sn(Sn76489::INC_4MHZ, Sn76489::HOLD_SHORT_NOTES);
+  sn.write(snLatch(0, false, 0x0f));
+  sn.write(0x02);
+  sn.write(snLatch(0, true, 0));
+  sn.write(snLatch(0, true, 15));
+  for (int i = 0; i < 6; i++) {
+    TEST_ASSERT_TRUE(peak(sn) > 0);
+  }
+  TEST_ASSERT_EQUAL_INT16(0, peak(sn));
 }
 
 // Circus Charlie's SN76489A run at 14.318/8 = 1.79 MHz: a tone period of
@@ -896,16 +1097,29 @@ int main(int, char **) {
   RUN_TEST(test_zaxxon_init);
   RUN_TEST(test_ay_init);
   RUN_TEST(test_ym2203_port);
+  RUN_TEST(test_ym2203_envelope_restart);
   RUN_TEST(test_ym2203_no_fm);
   RUN_TEST(test_ym2203_init);
   RUN_TEST(test_sn_init);
   RUN_TEST(test_sn_pitch_4mhz);
+  RUN_TEST(test_sn_pitch_4100khz);
+  RUN_TEST(test_sn_pitch_2500khz);
   RUN_TEST(test_sn_pitch_2mhz);
+  RUN_TEST(test_sn_pitch_1250khz);
   RUN_TEST(test_sn_write_tone);
+  RUN_TEST(test_sn_ultrasonic);
   RUN_TEST(test_sn_write_volume);
+  RUN_TEST(test_sn_volume_steps);
   RUN_TEST(test_sn_write_noise_follows_tone2);
   RUN_TEST(test_sn_write_noise_rates);
+  RUN_TEST(test_sn_noise_periodic);
+  RUN_TEST(test_sn_noise_white);
+  RUN_TEST(test_sn_noise_tone2_period);
+  RUN_TEST(test_sn_noise_tone2_period_0);
+  RUN_TEST(test_sn_noise_restart);
   RUN_TEST(test_sn_write_hold);
+  RUN_TEST(test_sn_hold_fade);
+  RUN_TEST(test_sn_hold_ends);
   RUN_TEST(test_sn_pitch_1789khz);
   RUN_TEST(test_namco_init);
   RUN_TEST(test_pokey_init);

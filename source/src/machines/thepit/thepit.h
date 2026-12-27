@@ -44,7 +44,7 @@ public:
   thepit();
 
   uint8_t machineType() override { return MCH_THEPIT; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
   void reset() override;
   void start() override;
 
@@ -177,9 +177,9 @@ private:
   uint8_t draw_sprites(const blit::Strip &strip, int from, int to);
 
 private:
-  static const uint8_t AY_INC = 8;
+  static const uint32_t AY_CLOCK = 1536000;
   static const uint8_t AY_GAIN = 11;
-  Ay8910 ay[1] = {Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[1] = {Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 #endif

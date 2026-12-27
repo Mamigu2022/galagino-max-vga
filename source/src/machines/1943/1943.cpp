@@ -47,7 +47,9 @@ static const uint16_t TASKS_END = 0xe000 + TASKS + TASK_COUNT * TASK_BYTES;
 static const uint8_t TASK_DUE = 4;
 static const uint16_t SCAN_PASS = 5 + 11 * TASK_COUNT + 1; // instructions
 static const uint32_t FM_RATE = 24000;         // audio.cpp I2S rate
-static const int FM_SHIFT = 9; // full-scale chip -> 64, an SSG channel peaks at 75
+// output of a full-scale FM chip beside +-75 of an SSG voice (0..16382 on the
+// chip): MAME routes FM / SSG 0.10 / 0.15
+static const int32_t FM_PEAK = 200;
 
 static const uint8_t SND_PLAYER_DOWN = 0x05; // sound latch: player plane explodes
 
@@ -262,7 +264,7 @@ unsigned char HAL_HOT_CODE _1943::rdSound(unsigned short Addr) {
 
 // $E000/$E001 YM2203 #1, $E002/$E003 #2: even = address, odd = data.
 // Both YM2203 ports go to the chip (Ym2203: SSG registers 0-15, FM queue
-// for the rest). The game sets prescaler 1/3: SSG 750 kHz (AY_INC).
+// for the rest). The game sets prescaler 3: SSG at 1.5 MHz.
 void HAL_HOT_CODE _1943::wrSound(unsigned short Addr, unsigned char Value) {
   if (Addr < 0xe000 || Addr > 0xe003) {
     return;
@@ -353,7 +355,7 @@ void HAL_HOT_CODE _1943::renderFm(int16_t *out, int n) {
     fm[0].render(acc, len, FM_RATE);
     fm[1].render(acc, len, FM_RATE);
     for (int i = 0; i < len; i++) {
-      out[done + i] = (int16_t)(acc[i] >> FM_SHIFT);
+      out[done + i] = (int16_t)((acc[i] * FM_PEAK) >> 15);
     }
   }
 }

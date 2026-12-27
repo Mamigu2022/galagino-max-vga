@@ -135,12 +135,12 @@ static void check(const char *game, const ArenaPlan *plan, uint32_t expectHash, 
   TEST_ASSERT_LESS_THAN_UINT32(maxPerFrame, perFrame);
 }
 
-void test_swat(void) { check<swat>("swat", &swat_arena_plan, 0xe532c260, 9000); }
-void test_starjack(void) { check<starjack>("starjack", &starjack_arena_plan, 0x46bce1cc, 9000); }
-void test_wboy(void) { check<wboy>("wboy", &wboy_arena_plan, 0x5c08989a, 9000); }
-void test_choplift(void) { check<choplift>("choplift", &choplift_arena_plan, 0xf48c7890, 9000); }
-void test_regulus(void) { check<regulus>("regulus", &regulus_arena_plan, 0x5a42ed62, 9000); }
-void test_pitfall2(void) { check<pitfall2>("pitfall2", &pitfall2_arena_plan, 0x3bc78b62, 9000); }
+void test_swat(void) { check<swat>("swat", &swat_arena_plan, 0xea98688e, 9000); }
+void test_starjack(void) { check<starjack>("starjack", &starjack_arena_plan, 0x22723a7d, 9000); }
+void test_wboy(void) { check<wboy>("wboy", &wboy_arena_plan, 0x4b622522, 9000); }
+void test_choplift(void) { check<choplift>("choplift", &choplift_arena_plan, 0xc2fabe4a, 9000); }
+void test_regulus(void) { check<regulus>("regulus", &regulus_arena_plan, 0x0f23f4d9, 9000); }
+void test_pitfall2(void) { check<pitfall2>("pitfall2", &pitfall2_arena_plan, 0x0c3b2861, 9000); }
 #endif
 
 void setUp(void) {}

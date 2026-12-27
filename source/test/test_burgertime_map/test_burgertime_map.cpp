@@ -23,6 +23,8 @@
 #define private public
 #define protected public
 #include "../../src/machines/bnj/bnj.cpp"
+#include "../ay_state.h"
+#include "../audio_range.h"
 #undef private
 #undef protected
 #endif
@@ -108,7 +110,9 @@ template <class M> static uint32_t run(const char *name, const ArenaPlan *plan, 
   h = hashCpu(h, m->cpu_audio);
   h = hash(h, memory, sizeof(memory));
   h = hash(h, m->palette, sizeof(m->palette));
-  h = hash(h, m->soundregs, sizeof(m->soundregs));
+  uint8_t soundregs[SOUNDREGS_SIZE];
+  aySoundregs(m->ay, soundregs, WITH_PORTS);
+  h = hash(h, soundregs, sizeof(soundregs));
   h = hash(h, m->bnj_scroll, sizeof(m->bnj_scroll));
   h = hash(h, m->ay_port, sizeof(m->ay_port));
   const uint32_t state[] = {m->flip_screen, m->sound_latch, m->audio_nmi_enable,
@@ -162,6 +166,13 @@ static void test_frames(void) {
   boot<bnj>(&bnj_arena_plan);
   checkFrames("bnj", machine, frame_buffer, keys, 0x53fb1126);
 }
+
+static void test_audio_range(void) {
+  boot<burgertime>(&burgertime_arena_plan);
+  checkAudioRange(machine, machine->ay);
+  boot<bnj>(&bnj_arena_plan);
+  checkAudioRange(machine, machine->ay);
+}
 #endif
 
 int main(int, char **) {
@@ -169,6 +180,7 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_burgertime);
   RUN_TEST(test_bnj);
+  RUN_TEST(test_audio_range);
   RUN_TEST(test_palette_as_mame);
   RUN_TEST(test_frames);
 #endif

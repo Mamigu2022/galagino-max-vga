@@ -163,78 +163,78 @@ static void check(const char *game, const ArenaPlan *plan, int frames, bool play
 }
 
 static void test_starjack(void) {
-  check<starjack>("starjack", &starjack_arena_plan, ATTRACT, false, 0x9b83ebdc);
-  check<starjack>("starjack", &starjack_arena_plan, PLAY, true, 0xdc2034be);
+  check<starjack>("starjack", &starjack_arena_plan, ATTRACT, false, 0xa3837f4b);
+  check<starjack>("starjack", &starjack_arena_plan, PLAY, true, 0x97bc3622);
 }
 
 static void test_regulus(void) {
   check<regulus>("regulus", &regulus_arena_plan, ATTRACT, false, 0x0050b1e4);
-  check<regulus>("regulus", &regulus_arena_plan, PLAY, true, 0x4771107a);
+  check<regulus>("regulus", &regulus_arena_plan, PLAY, true, 0x99a98b6d);
 }
 
 static void test_upndown(void) {
-  check<upndown>("upndown", &upndown_arena_plan, ATTRACT, false, 0xdc6bb84e);
-  check<upndown>("upndown", &upndown_arena_plan, PLAY, true, 0xa4c6a81e);
+  check<upndown>("upndown", &upndown_arena_plan, ATTRACT, false, 0x6640ec13);
+  check<upndown>("upndown", &upndown_arena_plan, PLAY, true, 0x0cacddff);
 }
 
 static void test_raflesia(void) {
-  check<raflesia>("raflesia", &raflesia_arena_plan, ATTRACT, false, 0x0c44c755);
-  check<raflesia>("raflesia", &raflesia_arena_plan, PLAY, true, 0x0ab66741);
+  check<raflesia>("raflesia", &raflesia_arena_plan, ATTRACT, false, 0xbd82072a);
+  check<raflesia>("raflesia", &raflesia_arena_plan, PLAY, true, 0xf6bbff6d);
 }
 
 static void test_swat(void) {
   check<swat>("swat", &swat_arena_plan, ATTRACT, false, 0x2cc37ade);
-  check<swat>("swat", &swat_arena_plan, PLAY, true, 0xcca857e8);
+  check<swat>("swat", &swat_arena_plan, PLAY, true, 0x888aef2e);
 }
 
 static void test_flicky(void) {
   check<flicky>("flicky", &flicky_arena_plan, ATTRACT, false, 0x640e50a7);
-  check<flicky>("flicky", &flicky_arena_plan, PLAY, true, 0xa87548b9);
+  check<flicky>("flicky", &flicky_arena_plan, PLAY, true, 0x3d68b776);
 }
 
 static void test_pitfall2(void) {
   check<pitfall2>("pitfall2", &pitfall2_arena_plan, ATTRACT, false, 0x09876e0e);
-  check<pitfall2>("pitfall2", &pitfall2_arena_plan, PLAY, true, 0x000946c8);
+  check<pitfall2>("pitfall2", &pitfall2_arena_plan, PLAY, true, 0xa92a0da5);
 }
 
 static void test_mrviking(void) {
   check<mrviking>("mrviking", &mrviking_arena_plan, ATTRACT, false, 0x65095f12);
-  check<mrviking>("mrviking", &mrviking_arena_plan, PLAY, true, 0xe892a903);
+  check<mrviking>("mrviking", &mrviking_arena_plan, PLAY, true, 0x4a6416e1);
 }
 
 static void test_imsorry(void) {
-  check<imsorry>("imsorry", &imsorry_arena_plan, ATTRACT, false, 0x4e221a4b);
-  check<imsorry>("imsorry", &imsorry_arena_plan, PLAY, true, 0x225ad813);
+  check<imsorry>("imsorry", &imsorry_arena_plan, ATTRACT, false, 0xa15a5560);
+  check<imsorry>("imsorry", &imsorry_arena_plan, PLAY, true, 0x242c01bf);
 }
 
 static void test_wboy(void) {
   check<wboy>("wboy", &wboy_arena_plan, ATTRACT, false, 0xe2086903);
-  check<wboy>("wboy", &wboy_arena_plan, PLAY, true, 0x724efd1a);
+  check<wboy>("wboy", &wboy_arena_plan, PLAY, true, 0x94e4c84f);
 }
 
 static void test_fourdwarrio(void) {
   check<fourdwarrio>("fourdwarrio", &fourdwarrio_arena_plan, ATTRACT, false, 0x100a0a56);
-  check<fourdwarrio>("fourdwarrio", &fourdwarrio_arena_plan, PLAY, true, 0x39105437);
+  check<fourdwarrio>("fourdwarrio", &fourdwarrio_arena_plan, PLAY, true, 0x576baf91);
 }
 
 static void test_hvymetal(void) {
-  check<hvymetal>("hvymetal", &hvymetal_arena_plan, ATTRACT, false, 0xcc4718ad);
-  check<hvymetal>("hvymetal", &hvymetal_arena_plan, PLAY, true, 0xe014d367);
+  check<hvymetal>("hvymetal", &hvymetal_arena_plan, ATTRACT, false, 0xaf0436e7);
+  check<hvymetal>("hvymetal", &hvymetal_arena_plan, PLAY, true, 0xd0d29647);
 }
 
 static void test_gardia(void) {
-  check<gardia>("gardia", &gardia_arena_plan, ATTRACT, false, 0xa201f21d);
-  check<gardia>("gardia", &gardia_arena_plan, PLAY, true, 0xc41f57d9);
+  check<gardia>("gardia", &gardia_arena_plan, ATTRACT, false, 0xa64bb318);
+  check<gardia>("gardia", &gardia_arena_plan, PLAY, true, 0xa42a349c);
 }
 
 static void test_choplift(void) {
-  check<choplift>("choplift", &choplift_arena_plan, ATTRACT, false, 0xfb242d3e);
-  check<choplift>("choplift", &choplift_arena_plan, PLAY, true, 0xfd675471);
+  check<choplift>("choplift", &choplift_arena_plan, ATTRACT, false, 0xa0a5e676);
+  check<choplift>("choplift", &choplift_arena_plan, PLAY, true, 0x7386b966);
 }
 
 static void test_tokisens(void) {
-  check<tokisens>("tokisens", &tokisens_arena_plan, ATTRACT, false, 0xc4cd3748);
-  check<tokisens>("tokisens", &tokisens_arena_plan, PLAY, true, 0x3da4752b);
+  check<tokisens>("tokisens", &tokisens_arena_plan, ATTRACT, false, 0x9f9ae124);
+  check<tokisens>("tokisens", &tokisens_arena_plan, PLAY, true, 0x49bcf130);
 }
 
 #ifdef LED_PIN

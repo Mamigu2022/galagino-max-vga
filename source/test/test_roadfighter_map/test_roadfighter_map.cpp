@@ -165,8 +165,8 @@ static void check(const char *name, const ArenaPlan *plan, int frames, bool play
 }
 
 static void test_roadfighter(void) {
-  check<roadfighter>("roadfighter", nullptr, 6000, false, 0x11bc220c);
-  check<roadfighter>("roadfighter", nullptr, 12000, true, 0x5bfddf44);
+  check<roadfighter>("roadfighter", nullptr, 6000, false, 0xd186ff4b);
+  check<roadfighter>("roadfighter", nullptr, 12000, true, 0xc3c63207);
 }
 
 #include "../frame_trace.h"

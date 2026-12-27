@@ -239,16 +239,13 @@ static void test_picture_of_one_frame(void) {
 // rendered audio, recorded before the shared Konami sound board
 static void test_audio(void) {
   boot<tutankhm>(nullptr);
-  checkAudio("tutankhm", machine, keys, 0xb503e00d);
+  checkAudio("tutankhm", machine, keys, 0x73ebb11c);
 }
 
-// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer: after the audio
-// run the filters were set at least once.
+// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer.
 static void test_filters(void) {
-  uint32_t audible;
-  boot<tutankhm>(nullptr);
-  audioHash(machine, keys, 0, 3000, audible);
-  TEST_ASSERT_TRUE(static_cast<tutankhm *>(machine)->sound.filterOn);
+  tutankhm *g = boot<tutankhm>(nullptr);
+  checkFilterSelect(*g, 0, g->map);
 }
 
 // Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.

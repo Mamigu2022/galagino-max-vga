@@ -61,7 +61,11 @@ public:
   void reset() override;
   void start(void) override;
   uint8_t machineType() override { return MCH_PBACTION; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  // all voices at full volume exceed the range
+  void renderAudio(int16_t *out, int n) override {
+    Ay8910::renderBank(ay, out, n);
+    audioClampAll(out, n, AUDIO_MAX);
+  }
   signed char useVideoHalfRate() override { return 1; }
 
   unsigned char inZ80(unsigned short Port) override;
@@ -120,9 +124,9 @@ private:
   Z80Map maps[2];  // main, audio Z80
 
 private:
-  static const uint8_t AY_INC = 8;
+  static const uint32_t AY_CLOCK = 1500000;
   static const uint8_t AY_GAIN = 4;
-  Ay8910 ay[3] = {Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[3] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 #endif

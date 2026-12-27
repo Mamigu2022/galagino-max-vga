@@ -1,20 +1,21 @@
-#include <string.h>
 #include "../hal/hal_attr.h"
 #include "ym2203.h"
 #include "ym2203fm.h"
 
-Ym2203::Ym2203(uint8_t ssg_inc, uint8_t ssg_gain, Ym2203Fm *fm)
-    : fm(fm), ssg(ssg_inc, ssg_gain) {}
+Ym2203::Ym2203(uint32_t clock_hz, uint8_t ssg_gain, Ym2203Fm *fm, uint8_t ssg_flags)
+    : fm(fm), clock(clock_hz), ssg(clock_hz, ssg_gain, ssg_flags) {
+  setPrescaler(PRESCALER_RESET);
+}
 
 void HAL_HOT_CODE Ym2203::writeAddress(uint8_t a) {
   addr = a;
   // ymfm ym2203::write_address: $2d-$2f select the prescaler
   if (a == 0x2d) {
-    pre = 6;
+    setPrescaler(6);
   } else if (a == 0x2e && pre == 6) {
-    pre = 3;
+    setPrescaler(3);
   } else if (a == 0x2f) {
-    pre = 2;
+    setPrescaler(2);
   }
   if (fm) {
     fm->writeAddress(a);  // prescaler writes ($2d-$2f) are address-only
@@ -24,7 +25,7 @@ void HAL_HOT_CODE Ym2203::writeAddress(uint8_t a) {
 void HAL_HOT_CODE Ym2203::writeData(uint8_t value) {
   busy_left = 32u * pre;  // ymfm ym2203::write_data
   if (addr < Ay8910::REG_COUNT) {
-    ssg_regs[addr] = value;
+    ssg.write(addr, value);
     return;
   }
   switch (addr) {
@@ -50,10 +51,10 @@ void HAL_HOT_CODE Ym2203::writeData(uint8_t value) {
 
 void Ym2203::reset(void) {
   addr = 0;
-  memset(ssg_regs, 0, sizeof(ssg_regs));
+  ssg.reset();
   a_val = 0;
   b_val = 0;
-  pre = 6;
+  setPrescaler(PRESCALER_RESET);
   mode = 0;
   status = 0;
   a_run = false;
@@ -112,4 +113,4 @@ void HAL_HOT_CODE Ym2203::tick(uint32_t cycles) {
   }
 }
 
-void Ym2203::renderSsg(int16_t *out, int n) { ssg.render(ssg_regs, out, n); }
+void Ym2203::renderSsg(int16_t *out, int n) { ssg.render(out, n); }

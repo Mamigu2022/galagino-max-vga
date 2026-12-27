@@ -19,7 +19,11 @@ public:
   scregg();
 
   uint8_t machineType() override { return MCH_SCREGG; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  // all voices at full volume exceed the range
+  void renderAudio(int16_t *out, int n) override {
+    Ay8910::renderBank(ay, out, n);
+    audioClampAll(out, n, AUDIO_MAX);
+  }
   void start() override;
   void reset() override;
   void run_frame() override;
@@ -67,9 +71,9 @@ private:
   const unsigned char *rom_ptr = nullptr;
 
 private:
-  static const uint8_t AY_INC = 8;
+  static const uint32_t AY_CLOCK = 1500000;
   static const uint8_t AY_GAIN = 7;
-  Ay8910 ay[2] = {Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[2] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 #endif

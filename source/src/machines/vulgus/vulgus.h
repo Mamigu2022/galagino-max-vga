@@ -41,7 +41,7 @@ public:
   vulgus();
   uint8_t machineType() override { return MCH_VULGUS; }
   bool useRowBlend() override { return true; }
-  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, soundregs, out, n); }
+  void renderAudio(int16_t *out, int n) override { Ay8910::renderBank(ay, out, n); }
   void reset() override;
   void start() override;
 
@@ -97,9 +97,9 @@ private:
   uint16_t cmap_tiles[32][8];     // current bank
   int16_t cmap_bank = -1;
 
-  static const uint8_t AY_INC = 8;    // 1.5 MHz, as 1942
+  static const uint32_t AY_CLOCK = 1500000;
   static const uint8_t AY_GAIN = 5;
-  Ay8910 ay[2] = {Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[2] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 };
 
 #endif

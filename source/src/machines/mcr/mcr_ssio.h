@@ -60,16 +60,15 @@ private:
   uint8_t latches[4] = {0, 0, 0, 0};
   uint8_t statusByte = 0;
   uint8_t ayAddr[2] = {0, 0};
-  uint8_t regs[2 * Ay8910::REG_COUNT];
   uint8_t count14024 = 0;
   int countCycles = 0;
   int debt = 0;
   bool irqLine = false;
   // gain 80 per step keeps the duty scaling exact (80 * g / 16 = 5 * g);
   // render shifts the sum right by 4: 2 chips * 3 voices * 15 * 5 = 450
-  Ay8910 ay[2] = {Ay8910(AY_INC, AY_GAIN), Ay8910(AY_INC, AY_GAIN)};
+  Ay8910 ay[2] = {Ay8910(AY_CLOCK, AY_GAIN), Ay8910(AY_CLOCK, AY_GAIN)};
 
-  static const uint8_t AY_INC = 10;  // 2 MHz / 8 / 24 kHz
+  static const uint32_t AY_CLOCK = 2000000;
   static const uint8_t AY_GAIN = 80;
   static const int MIX_SHIFT = 4;
 };

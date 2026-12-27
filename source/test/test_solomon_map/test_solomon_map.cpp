@@ -19,6 +19,8 @@
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
 #include "../../src/machines/solomon/solomon.cpp"
+#include "../ay_state.h"
+#include "../audio_range.h"
 #undef private
 #undef protected
 #endif
@@ -123,7 +125,9 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   h = hash(h, &m->audio_nmi, sizeof(m->audio_nmi));
   h = hash(h, &m->sound_latch, sizeof(m->sound_latch));
   (void)m;
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  uint8_t soundregs[SOUNDREGS_SIZE];
+  aySoundregs(m->ay, soundregs, WITH_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M>
@@ -214,6 +218,11 @@ static void test_leds(void) {
   checkLeds("solomon", machine, keys, solomon::MENU_LEDS, 0xa418c217, 0xcc39b9ec);
 }
 #endif
+
+static void test_audio_range(void) {
+  solomon *m = boot<solomon>(&solomon_arena_plan);
+  checkAudioRange(m, m->ay);
+}
 #endif
 
 int main(int, char **) {
@@ -221,6 +230,7 @@ int main(int, char **) {
 #ifdef HAVE_ROM
 #ifndef FRAMES_ONLY  // variant builds: frames only
   RUN_TEST(test_solomon);
+  RUN_TEST(test_audio_range);
   RUN_TEST(test_frames_flip);
 #endif
   RUN_TEST(test_frames);

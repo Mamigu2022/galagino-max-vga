@@ -19,6 +19,8 @@
 #define private public
 #define protected public
 #include "../../src/machines/scregg/scregg.cpp"
+#include "../ay_state.h"
+#include "../audio_range.h"
 #undef private
 #undef protected
 #endif
@@ -101,7 +103,9 @@ static uint32_t run(int frames, bool play) {
   uint32_t h = hash(2166136261u, &m->m_cpu, offsetof(m6502_t, read));
   h = hash(h, &m->m_cpu.irq, 2);
   h = hash(h, memory, RAM_BYTES);
-  h = hash(h, m->soundregs, sizeof(m->soundregs));
+  uint8_t soundregs[SOUNDREGS_SIZE];
+  aySoundregs(m->ay, soundregs, WITH_PORTS);
+  h = hash(h, soundregs, sizeof(soundregs));
   const uint8_t regs[] = {m->ay_address[0], m->ay_address[1], m->flip_screen, m->vblank,
                           m->coin_latched};
   h = hash(h, regs, sizeof(regs));
@@ -131,12 +135,18 @@ static void test_frames(void) {
   boot();
   checkFrames("scregg", machine, frame_buffer, keys, 0x06f8ec6e);
 }
+
+static void test_audio_range(void) {
+  boot();
+  checkAudioRange(machine, machine->ay);
+}
 #endif
 
 int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_scregg);
+  RUN_TEST(test_audio_range);
   RUN_TEST(test_frames);
 #endif
   return UNITY_END();
