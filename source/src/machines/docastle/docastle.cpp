@@ -7,7 +7,7 @@
 // through the latch, a byte every 21 cycles).
 // ============================================================================
 #include "../../catalog.h"
-#if defined(GAME_DOCASTLE) || defined(GAME_DORUNRUN)
+#if defined(GAME_DOCASTLE) || defined(GAME_DORUNRUN) || defined(GAME_DOWILD)
 
 #include "docastle.h"
 #include "../../emulation/input.h"
@@ -71,8 +71,9 @@ static const uint8_t OP_ED = 0xed, OP_LDI = 0xa0, OP_LDIR = 0xb0;
 // TMS1025 ports by select (read_port1..7 callbacks), active low
 static const uint8_t SEL_DSW2 = 1, SEL_DSW1 = 2, SEL_JOYS = 3, SEL_BUTTONS = 5, SEL_SYSTEM = 7;
 static const uint8_t JOY_RIGHT = 0x01, JOY_UP = 0x02, JOY_LEFT = 0x04, JOY_DOWN = 0x08;
-static const uint8_t BTN_FIRE = 0x01, BTN_START1 = 0x08;
+static const uint8_t BTN_FIRE = 0x01, BTN_BUTTON2 = 0x02, BTN_START1 = 0x08;
 static const uint8_t SYS_COIN1 = 0x20;
+static const uint8_t COIN_PULSE_FRAMES = 5;  // accepted: 1-10
 
 // panel layout, see docastle.h
 static const int FIRST_STRIP = 3;   // ROT270: strips 3-32 show native x 247..8
@@ -108,7 +109,7 @@ docastle::docastle()
              Variant{DOCASTLE_MAP, ROT270, TILE_PENS_HIGH_FRONT,
                      DOCASTLE_MAIN_IDLE_PC, DOCASTLE_MAIN_POLL_PC, DOCASTLE_RAM_MAIN_POLL,
                      DOCASTLE_MAIN_POLL_BIT, DOCASTLE_SLAVE_IDLE_PC, DOCASTLE_RAM_SLAVE_IRQS,
-                     DOCASTLE_RAM_GAME_STATE, DOCASTLE_DSW1, DOCASTLE_DSW2}) {}
+                     DOCASTLE_RAM_GAME_STATE, DOCASTLE_DSW1, DOCASTLE_DSW2, false}) {}
 #endif
 
 docastle::docastle(const Roms &r, const Variant &v)
@@ -128,6 +129,8 @@ void docastle::reset() {
   main_carry = slave_carry = 0;
   mux_select = 0;
   mux_data = 0;
+  coin_last = false;
+  coin_frames = 0;
 }
 
 // ROMs, RAM and video RAM (and docastle's mirror) through the maps. The
@@ -245,11 +248,11 @@ uint8_t docastle::inputPort(uint8_t select) {
       v &= ~BTN_FIRE;
     }
     if (keys & BUTTON_START) {
-      v &= ~BTN_START1;
+      v &= variant.startButton2 ? ~(BTN_START1 | BTN_BUTTON2) : ~BTN_START1;
     }
     return v;
   case SEL_SYSTEM:
-    if (keys & BUTTON_COIN) {
+    if (coin_frames) {
       v &= ~SYS_COIN1;
     }
     return v;
@@ -342,6 +345,14 @@ int GAME_IRAM docastle::stepSlave() {
 
 void docastle::run_frame(void) {
   int main_t = main_carry, slave_t = slave_carry;  // cycles into the frame
+
+  const bool coin = input->buttons_get() & BUTTON_COIN;
+  if (coin && !coin_last) {
+    coin_frames = COIN_PULSE_FRAMES;
+  } else if (coin_frames) {
+    coin_frames--;
+  }
+  coin_last = coin;
 
   for (int line = 0; line < LINES; line++) {
     if (line == VBLANK_LINE) {

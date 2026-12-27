@@ -56,6 +56,7 @@ protected:
     uint16_t slaveIrqCountRam;  // offset in slave RAM
     uint16_t gameStateRam;      // main RAM offset: 0 attract, 1 credit (LEDs)
     uint8_t dsw1, dsw2;
+    bool startButton2;          // START also presses BUTTON2 (FIRE is BUTTON1)
   };
   docastle(const Roms &r, const Variant &v);
 
@@ -136,6 +137,11 @@ private:
   int sn_wait = 0;         // slave cycles lost to SN76489A READY this step
   int main_carry = 0;      // cycles run past the end of the last frame
   int slave_carry = 0;
+
+  // COIN as a pulse from the button's rising edge: the games reject a coin
+  // input held longer than ~10 frames (coin jam)
+  bool coin_last = false;
+  uint8_t coin_frames = 0;
 
   // TMS1025 pair: select latched after each read, data from the previous one
   uint8_t mux_select = 0;
