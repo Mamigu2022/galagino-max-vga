@@ -2,6 +2,7 @@
 #define M6502_H
 
 #include <stdint.h>
+#include "../../emulation/mem_pages.h"
 
 // Hot functions in IRAM to avoid flash cache misses
 // M6502_NO_IRAM: WiFi builds need the IRAM
@@ -32,6 +33,11 @@ typedef struct m6502_s {
     // encrypted CPUs (DECO CPU-7 / C10707) whose opcodes are bit-swapped at
     // fetch time while data reads stay raw.
     uint8_t (*fetch)(struct m6502_s *cpu, uint16_t addr);
+    // Memory map (MemMap::pages()): a mapped page is read and written here
+    // without a call, the rest goes to read / write / fetch. Set it before
+    // m6502_reset; NULL there becomes m6502_no_map (every access calls the
+    // hooks).
+    const MemPages *map;
     void    *user;
     uint8_t  irq;
     uint8_t  nmi;
@@ -46,6 +52,9 @@ typedef struct m6502_s {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// nothing mapped: every access goes to the hooks
+extern const MemPages m6502_no_map;
 
 void       m6502_reset(m6502_t *cpu);
 M6502_IRAM int  m6502_step (m6502_t *cpu);
