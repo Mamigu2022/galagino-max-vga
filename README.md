@@ -1,10 +1,10 @@
 ![galaginomax logo](logos/maxlogo.png)
 
 Arcade emulator for the ESP32 with a 240x320 SPI display and for the RP2350 (Raspberry Pi Pico 2 W,
-Waveshare RP2350-PiZero) over HDMI. Fork of Galagino, now with **146 games**.
+Waveshare RP2350-PiZero) over HDMI. Fork of Galagino, now with **147 games**.
 
-Using compression, galagino**max** can **squeeze up to 111 games into the classic ESP-WROOM-32's 4 MB 
-of flash**, and up to 103 into the 4 MB of the Pico 2 W. You can also **have all 146 games in flash, with some ROMs downloaded on demand**. No need for more flash or PSRAM.
+Using compression, galagino**max** can **squeeze up to 112 games into the classic ESP-WROOM-32's 4 MB 
+of flash**, and up to 104 into the 4 MB of the Pico 2 W. You can also **have all 147 games in flash, with some ROMs downloaded on demand**. No need for more flash or PSRAM.
 
 * **New platforms and games:**
   * Atari DVG/AVG vector machines: Asteroids, Star Wars, Battle Zone, Lunar Lander, Tempest, Space Duel, Gravitar,
@@ -58,7 +58,7 @@ The following table gives an overview of per-platform features:
 | Bluetooth pad   | via galagino controller (I2C)         | built in, tested with 8BitDo SN30 Pro         | via galagino controller (set pins)      |
 | Wired input     | GPIO, Nunchuk, galagino controller    | same                                          | same              |
 | Frame rate      | 60 Hz (80 MHz SPI), 30 Hz (40 MHz)    | 60 Hz                                         | 60 Hz                                   |
-| Games in flash  | up to 111 (4 MB), all 146 (S3, 16 MB) | up to 103 (4 MB)                              | all 146 (16 MB)                         |
+| Games in flash  | up to 112 (4 MB), all 147 (S3, 16 MB) | up to 104 (4 MB)                              | all 147 (16 MB)                         |
 | ROM downloads   | yes, WiFi                             | yes, WiFi                                     | no                                      |
 | Toolchain       | PlatformIO, ESP-IDF 6.1               | pico-sdk 2.2.0, CMake, no PlatformIO          | same as Pico 2 W                        |
 | Flashing        | USB serial                            | UF2 file onto the USB drive                   | same as Pico 2 W                        |
@@ -200,7 +200,7 @@ The board has 4 MB flash. It can use WiFi to download games that are not in flas
 | Board                         | Env                    | Notes                                 |
 | ---                           | ---                    | ---                                   |
 | Raspberry Pi Pico 2 W + DVI   | `pico2w_dvi-local_bt`  | 72 games in flash                     |
-| Raspberry Pi Pico 2 W + DVI   | `pico2w_dvi-max_bt`    | Most games in flash: 103              |
+| Raspberry Pi Pico 2 W + DVI   | `pico2w_dvi-max_bt`    | Most games in flash: 104              |
 | Raspberry Pi Pico 2 W + DVI   | `pico2w_dvi-remote`    | 40 games in flash, the rest over WiFi |
 | Adafruit Feather RP2350 + DVI | `feather_rp2350-local` | Untested. GPIO buttons, no radio      |
 
@@ -376,9 +376,9 @@ lists (`[games]`), and each mode picks lists (`[modes]`); every env of `[envs]` 
 | ---                   | ---   | ---                                                           |
 | `[games] core`        | 40    | All modes except `max` and `max_bt`. In `remote` these are the only games in flash |
 | `[games] 4mb`         | 36    | `local` and `full`: with `core` they fit 4 MB flash. Downloaded in `remote` |
-| `[games] 16mb`        | 70    | `full` only (16 MB flash). Downloaded in `remote`             |
-| `[games] max`         | 111   | `max` only (ESP32). Overlaps the lists above, smallest games first |
-| `[games] max_bt`      | 103   | `max_bt` only (Pico 2 W), as `max`                            |
+| `[games] 16mb`        | 71    | `full` only (16 MB flash). Downloaded in `remote`             |
+| `[games] max`         | 112   | `max` only (ESP32). Overlaps the lists above, smallest games first |
+| `[games] max_bt`      | 104   | `max_bt` only (Pico 2 W), as `max`                            |
 
 Modes: `local` = core + 4mb (76 games, 4 MB). `max` = the max list (4 MB). `full` = core + 4mb +
 16mb (16 MB). `local_bt` = local without `bublbobl`, `digdug2`, `baluba`, `esb` (72 games, Pico 2 W
@@ -476,7 +476,7 @@ galagino**max** supports downloading ROMs over WiFi on demand. This allows to bu
 with fewer games built-in, and have others (the big ones) downloaded on demand over WiFi from your
 private server. Downloaded data stays in a flash cache (ESP32: 1 MB, Pico 2 W: the free flash,
 ~1.3 MB), until evicted (oldest first). Menu entries not cached yet show a little `NET` marker in
-the lower right area of the game's logo. That way, a 4 MB board **can host all 146 games at
+the lower right area of the game's logo. That way, a 4 MB board **can host all 147 games at
 once**. Use a `*-remote` env to build images with that feature enabled.
 
 
@@ -542,6 +542,7 @@ once**. Use a `*-remote` env to build images with that feature enabled.
 | Donkey Kong Jr. (dkongjrj.zip) | ![Donkey Kong Jr. marquee](/logos/dkongjr.png)      | ![Donkey Kong Jr. screenshot](/images/dkongjr.png)      |       |
 | Star Force (starforc.zip)      | ![Star Force marquee](/logos/starforce.png)    | ![Star Force screenshot](/images/starforce.png)    |       |
 | Moon Cresta (mooncrst.zip)     | ![Moon Cresta marquee](/logos/mooncresta.png)   | ![Moon Cresta screenshot](/images/mooncresta.png)   |       |
+| Jump Bug (jumpbug.zip)         | ![Jump Bug marquee](/logos/jumpbug.png)         | ![Jump Bug screenshot](/images/jumpbug.png)         | FIRE=shoot, up/down=bounce height |
 | Scramble (scramble.zip)        | ![Scramble marquee](/logos/scramble.png)     | ![Scramble screenshot](/images/scramble.png)     | A+X=Fire B+Y+R1=Bomb |
 | Super Cobra (scobra.zip)       | ![Super Cobra marquee](/logos/supercobra.png)   | ![Super Cobra screenshot](/images/supercobra.png)   |       |
 | Donkey Kong 3 (dkong3.zip)     | ![Donkey Kong 3 marquee](/logos/dkong3.png)       | ![Donkey Kong 3 screenshot](/images/dkong3.png)       |       |
