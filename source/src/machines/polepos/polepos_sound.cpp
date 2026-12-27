@@ -1,15 +1,15 @@
 #include "../../catalog.h"
-#ifdef GAME_POLEPOS
+#if defined(GAME_POLEPOS) || defined(GAME_POLEPOS2)
 
 #include "polepos_sound.h"
 
+#include <algorithm>
 #include <math.h>
 
 #include "../../hal/hal_attr.h"
 
 // Levels on galagino's scale: MAME full scale (1.0) = 512, times MAME's
-// speaker routes (WSG 0.80, discrete 0.90, engine 0.90 * 0.77). Mono =
-// (left + right) / 2.
+// speaker routes (WSG 0.80, discrete 0.90, engine 0.90 * 0.77).
 static const double OUTPUT_HZ = 24000;
 static const int SIG_Q = 20;                  // filter signal: volts << SIG_Q
 static const double VOLT = 1 << SIG_Q;
@@ -64,8 +64,7 @@ static inline int32_t clip(int32_t y, int32_t lo) {
   return y > CLIP_HI ? CLIP_HI : (y < lo ? lo : y);
 }
 
-PoleposSound::PoleposSound(const NamcoWave *waves, const uint8_t *engine, const uint8_t *voice)
-  : waves(waves), engine(engine), voice(voice) {
+PoleposSound::PoleposSound() {
   engFilter[0].opampBandpass(220e3f, 33e3f, 390e3f, 0.01e-6f, 0.01e-6f, ENGINE_DESIGN_HZ);
   engFilter[1].opampBandpass(150e3f, 22e3f, 330e3f, 0.0047e-6f, 0.0047e-6f, ENGINE_DESIGN_HZ);
   engFilter[2].setup(Biquad::HIGHPASS, 950, 1 / 0.707f, 1, ENGINE_DESIGN_HZ);
@@ -96,6 +95,13 @@ PoleposSound::PoleposSound(const NamcoWave *waves, const uint8_t *engine, const 
   }
   voiceHp.setup(Biquad::HIGHPASS, 100, 1 / 0.3f, 1, OUTPUT_HZ);
   voiceLp.setup(Biquad::LOWPASS, 1200, 1 / 0.8f, 0.5f, OUTPUT_HZ);
+}
+
+void PoleposSound::attach(const NamcoWave *w, const uint8_t *e, const uint8_t *v, uint16_t bytes) {
+  waves = w;
+  engine = e;
+  voice = v;
+  voiceBytes = bytes;
 }
 
 void PoleposSound::engineLsb(uint8_t v) {
@@ -137,10 +143,10 @@ void HAL_HOT_CODE PoleposSound::renderWsg(const uint8_t *regs, int16_t *out, int
     wave[ch] = waves[r[0x23] & 7];
     freq[ch] = r[0] | r[1] << 8;
 
-    // left: front + rear, right: front + rear, each halved (MAME)
-    const int left = ((r[3] >> 4) + (r[0x23] >> 4)) / 2;
-    const int right = ((r[3] & 0x0f) + (r[2] >> 4)) / 2;
-    volume[ch] = (on && !(r[0x23] & WSG_SILENT)) ? left + right : 0;
+    // four cabinet speakers folded to mono by the loudest: the music plays
+    // one voice per speaker, an average of the four left it 4x too quiet
+    const int speaker = std::max(std::max(r[3] >> 4, r[3] & 0x0f), std::max(r[2] >> 4, r[0x23] >> 4));
+    volume[ch] = (on && !(r[0x23] & WSG_SILENT)) ? speaker * 2 : 0;
   }
 
   for (int i = 0; i < n; i++) {
@@ -183,7 +189,7 @@ void HAL_HOT_CODE PoleposSound::addVoice(int16_t *out, int n) {
   if (cmd) {
     const uint16_t start = voice[cmd - 1] | voice[cmd - 1 + VOICE_TABLE_HI] << 8;
     uint16_t end = voice[cmd] | voice[cmd + VOICE_TABLE_HI] << 8;
-    end = end > VOICE_BYTES ? VOICE_BYTES : end;
+    end = end > voiceBytes ? voiceBytes : end;
     voiceStart = start;
     voiceNibbles = end > start ? (uint16_t)((end - start) * 2) : 0;
     voicePos = 0;
@@ -237,4 +243,4 @@ void PoleposSound::Biquad::opampBandpass(float r1, float r2, float r3, float c1,
   setup(BANDPASS, (float)fc, (float)d, (float)(gain * -r3 / r_in * c2 / (c1 + c2)), designHz);
 }
 
-#endif // GAME_POLEPOS
+#endif // GAME_POLEPOS || GAME_POLEPOS2

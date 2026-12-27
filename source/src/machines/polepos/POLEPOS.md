@@ -59,6 +59,9 @@ equal pixels (97.5 % at frame 600: title timing).
   the 54xx keeps its float band passes.
 - `Namco54Network`: polepos_discrete sums the three band passes offset by vRef (no galaga
   mixer, no coupling cap). Galaga and Xevious output bit identical (`test_namco54` hash).
+- WSG mono fold: the loudest of the four cabinet speakers per voice. The start music plays one
+  voice per speaker (front left only, ...); MAME's (left + right) / 2 left it 4x below the
+  beeps. Music RMS 28 -> 109 in the test race, one sample clipped.
 - Mix as MAME 0.289 (default 48 kHz), two MAME quirks kept on purpose: the engine filters
   are designed for 48 kHz but run at 24 kHz (corners an octave low), and the 52xx output is
   clamped to [0, 1.5] V (no negative half, against MAME's own comment). With the schematic
@@ -68,3 +71,23 @@ equal pixels (97.5 % at frame 600: title timing).
   from 500, no steering), MAME `-wavwrite` with demo sounds on. RMS MAME / ours per segment, 30
   Hz high pass: 54xx at boot 66, start voice 64, crash 64, steady engine 64, curve 66 (the scale
   rule gives 32767 / 512 = 64). WSG beeps equal too.
+
+## Pole Position II (2026-11-20)
+
+Machine `polepos2` (MAME set `polepos2`, Japan) on the same board: `poleposBoard`
+(`polepos_board.{h,cpp}`) holds the emulation, the game classes `polepos` and `polepos2` own the
+ROM assets and a `PoleposGame` (mailbox idle PCs, gear word, DIPs, IC25). romconv: both sets go
+through `games/polepos.py` `convert()` with their `RomSet`.
+
+Differences to Pole Position:
+
+- IC25 (MAME `polepos2_ic25_r`): a multiplier read at sub1 4000-5fff, with side effects. The
+  Z8002 shell sends data reads of a nullptr page to `Bus::readIo` (`poleposBoard::subRead`).
+- sub2 ROM 24 KB, 512 alpha and background chars (code bit 8 from tile bit 14, MAME tile info;
+  CHACL low keeps 8 bits), 128 big sprites, 32 KB of 52xx voice (4 ROMs, MAME order 11, 13, 12, 14).
+- Z80 mailbox poll at 00b5 / 00b8 (Pole Position 00b1 / 00b4, same routine); tick wait 0a5f.
+- Gear word 8226 as Pole Position (MAME race: 10 low, 5 high).
+- Demo sounds: DSWA bit 1 (Pole Position: DSWB bit 0).
+
+Check against MAME 0.289 (every 60 frames): shared RAM 95-100 %
+(sprite work RAM lowest, timing), pixels 99.1-99.7 % over 2400 attract frames.

@@ -25,6 +25,7 @@
 #include "../../src/machines/mappedZ80.cpp"
 #include "../../src/machines/polepos/polepos_customs.cpp"
 #include "../../src/machines/polepos/polepos_video.cpp"
+#include "../../src/machines/polepos/polepos_board.cpp"
 #include "../../src/machines/polepos/polepos.cpp"
 // last: z8000cpu.h's macros (RB, RW, SP, ...) would hit the other sources
 #include "../../src/cpus/z8002/z8002.cpp"
@@ -70,7 +71,9 @@ static polepos_voice_asset voiceRom(polepos_voice_blob);
 
 static PoleposSound *fresh(void) {
   memset(regs, 0, sizeof(regs));
-  return new PoleposSound(polepos_wavetable, engineRom.data(), voiceRom.data());
+  PoleposSound *s = new PoleposSound();
+  s->attach(polepos_wavetable, engineRom.data(), voiceRom.data(), (uint16_t)voiceRom.size());
+  return s;
 }
 
 static void render(PoleposSound &s, int16_t *out, int n) {
@@ -129,6 +132,29 @@ static void test_wsg_voice(void) {
   s->enable(false);
   render(*s, buf, N);
   TEST_ASSERT_EQUAL_INT(0, peak(buf, N));
+  delete s;
+}
+
+// the music plays one voice per cabinet speaker (front left only, ...): as
+// loud as the same voice on all four speakers
+static void test_wsg_one_speaker(void) {
+  PoleposSound *s = fresh();
+  regs[0x00] = 0x00;
+  regs[0x01] = 0x10;
+  regs[0x02] = 0xf0;   // rear right 15
+  regs[0x03] = 0xff;   // front left / right 15
+  regs[0x23] = 0xf0;   // wave 0, rear left 15
+  s->enable(true);
+  render(*s, buf, N);
+  const int all = peak(buf, N);
+
+  delete s;
+  s = fresh();
+  regs[0x01] = 0x10;
+  regs[0x03] = 0xf0;   // front left only
+  s->enable(true);
+  render(*s, buf, N);
+  TEST_ASSERT_EQUAL_INT(all, peak(buf, N));
   delete s;
 }
 
@@ -291,6 +317,7 @@ int main(int, char **) {
   Arena::init();
   Arena::reserve(&polepos_arena_plan);
   RUN_TEST(test_wsg_voice);
+  RUN_TEST(test_wsg_one_speaker);
   RUN_TEST(test_engine);
   RUN_TEST(test_engine_curve);
   RUN_TEST(test_voice);
