@@ -6,12 +6,14 @@
 
 #include "../hal/hal_attr.h"
 
-// Hot YM3526 code. GAME_NO_IRAM (remote builds) keeps it in flash: the
-// Pico 2 W remote build needs the RAM for its Arena.
+// Hot YM3526 code, in RAM: from flash the synth's speed on the ESP32 video
+// core depends on the link layout (Ikari 60 -> 53 Hz). GAME_NO_IRAM (remote
+// builds) keeps it in flash: the Pico 2 W remote build needs the RAM for its
+// Arena, the ESP32 one the IRAM for WiFi.
 #ifdef GAME_NO_IRAM
 #define YM3526_HOT
 #else
-#define YM3526_HOT HAL_HOT_CODE
+#define YM3526_HOT HAL_FAST_CODE
 #endif
 
 // Synth part of a Yamaha YM3526 (OPL): 9 channels of 2 operators, rhythm
@@ -97,6 +99,7 @@ private:
   int8_t lfo_pm;    // PM value the PM operators' phase_step holds
   uint16_t active;  // channel bit set: some operator still sounds
   uint16_t eg_any;  // AND of the eg_mask of the sounding operators
+  bool resting;     // every operator released and at full attenuation
   bool modified;    // a register changed since the last prepare()
   uint16_t prepare_count;
 
@@ -115,6 +118,7 @@ private:
   void drain();
   void tick();
   void advance(uint32_t ticks);
+  void skip(uint32_t ticks);
   int16_t mix();
   void keyon(uint8_t c, uint8_t ops, uint8_t type);
   uint8_t reg(uint8_t base, const Op &o) const { return regs[base + o.offset]; }
