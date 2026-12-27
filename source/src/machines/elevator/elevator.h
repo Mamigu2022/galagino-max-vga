@@ -27,12 +27,16 @@ class elevator : public mappedZ80 {
 protected:
   // Taito SJ games without MCU (MAME nomcu) differ in ROMs, DIPs, idle loops,
   // controls and orientation
-  enum Orientation : uint8_t { ROT0, ROT180 };
+  enum Orientation : uint8_t { ROT0, ROT180, ROT270 };
   enum JumpKey : uint8_t {
     JUMP_FIRE_UP,  // FIRE with UP held (or B) presses IN0 b5 instead of b4
     JUMP_NONE      // FIRE is IN0 b4 always (1 button game)
   };
   static constexpr uint16_t IRQ_ONLY = 0xffff;  // mainIdleFlag: loop left by IRQ only
+  enum Collision : uint8_t {
+    NO_COLLISION,  // d400-d403 read 0 (the game never reads them)
+    COLLISION      // sprite/sprite and sprite/layer registers, checked at vblank
+  };
   struct Variant {
     uint16_t mainIdlePc;     // 0: no idle skip; loop polls RAM flag until 0
     uint16_t mainIdleFlag;   // RAM offset (8000-based) or IRQ_ONLY
@@ -42,6 +46,7 @@ protected:
     uint8_t dsw1, dsw2, dsw3;
     Orientation orientation;
     JumpKey jump;
+    Collision collision;
   };
   elevator(const FlashAsset<unsigned char, COMPRESSED> &mainBlob,
            const FlashAsset<unsigned char, COMPRESSED> &soundBlob,
@@ -58,10 +63,11 @@ public:
   static const int NATIVE_WIDTH = 256;
   // 240 columns: native x 8..247; 256 (DVI): all
   static constexpr int WIDTH = hal::fitWidth(NATIVE_WIDTH, 240);
+  static const int ROT_WIDTH = 224;   // ROT270: native visible lines 16..239
 
   elevator();
   uint8_t machineType() override { return MCH_ELEVATOR; }
-  const int renderWidth() override { return WIDTH; }
+  const int renderWidth() override { return variant.orientation == ROT270 ? ROT_WIDTH : WIDTH; }
   const int renderBuffer() override { return WIDTH * 2 * 8; }
   void renderAudio(int16_t *out, int n) override;
   void reset() override;
@@ -71,6 +77,7 @@ public:
   void prepare_frame(void) override;
   void render_row(short row) override;
   void renderStrip(short row);
+  void renderRot270(short row);
 #ifdef LED_PIN
   static const CRGB MENU_LEDS[NUM_LEDS];
   void gameLeds(CRGB *leds) override;
@@ -80,6 +87,13 @@ public:
 protected:
   unsigned char ioRead(unsigned short Addr) override;
   void ioWrite(unsigned short Addr, unsigned char Value) override;
+
+  // inputs and protection: per game wiring (alpine)
+  virtual uint8_t in0(void);
+  virtual uint8_t in1(void);
+  virtual uint8_t in2(void);
+  virtual uint8_t in3(void);
+  virtual void wrProtection(uint8_t Value);
 
 private:
   static uint16_t pen(uint8_t lo, uint8_t hi);
@@ -113,8 +127,6 @@ private:
   void mapBank();
   unsigned char rdIo(uint8_t reg);
   void wrIo(uint8_t reg, unsigned char Value);
-  uint8_t in0(void);
-  uint8_t in2(void);
   void updateNmi(void);
   int stepCpu(uint8_t c);
   bool isIdle(uint8_t c);
@@ -143,12 +155,22 @@ private:
   void drawLayer(uint8_t w, uint8_t y0);
   void drawSprites(uint8_t y0);
   void drawSpriteLine(const sprite_S &s, uint8_t y, uint16_t *dst);
+  void drawLayerRot(uint8_t w, uint8_t x0);
+  void drawSpritesRot(uint8_t x0);
+
+  // collision registers (MAME taitosj_v.cpp check_collision), from live RAM
+  uint8_t collision[4] = {};
+  void checkCollision(void);
+  void spriteMask(const uint8_t *s, uint16_t mask[16]);
+  uint16_t layerMask(uint8_t w, uint8_t x, uint8_t y);
 
   const Variant variant;
   const uint8_t *main_rom = nullptr;
+  uint32_t main_rom_size = 0;   // 0x9000 with bank 1 ROM (7000-7fff), else 0x8000
   const uint8_t *sound_rom = nullptr;
   uint16_t sound_rom_size = 0;
   const uint8_t *gfx_rom = nullptr;
+  uint16_t gfx_rom_size = 0;
   const uint8_t *draw_order = nullptr;  // [d300 & 0x1f][4], back to front
   uint8_t *charram;                     // Arena
   Z80Map maps[2];                       // main, sound CPU
@@ -169,6 +191,9 @@ private:
   bool nmi_pending = false;
   bool main_irq = false;
   bool sound_irq = false;
+  // last step was EI: StepZ80 sets IFF1 at once, a Z80 takes no IRQ before
+  // the next instruction (alpine's scheduler ends in EI; RET)
+  bool ei_shadow[2] = {};
   uint16_t sound_irq_slices = 0;
   int32_t cycles_run[2] = {};   // per CPU, this frame, may run ahead into the next
   uint8_t ay_addr[4] = {};  // register select per chip, regs in soundregs[16 * chip]

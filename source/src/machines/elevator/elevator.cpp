@@ -1,5 +1,5 @@
 #include "../../catalog.h"
-#if defined(GAME_ELEVATOR) || defined(GAME_JUNGLEH)
+#if defined(GAME_ELEVATOR) || defined(GAME_JUNGLEH) || defined(GAME_ALPINE)
 
 #include "elevator.h"
 #ifdef GAME_ELEVATOR
@@ -23,7 +23,6 @@ static constexpr uint16_t BANK_ADDR = 0x6000;
 static constexpr uint16_t BANK1_ROM = 0x7000;   // bank 1: 6000-6fff empty, 7000-7fff ic52
 static constexpr uint16_t BANK1_OFS = 0x8000;   // ic52 in elevator_main_rom
 static constexpr uint16_t MAIN_ROM_END = 0x8000;
-static constexpr uint16_t GFX_ROM_SIZE = 0x8000;
 static constexpr uint16_t SOUND_ROM_END = 0x4000;   // 4000+: RAM, AYs, latch
 static constexpr uint8_t BANK_SEL = 0x80;
 // d600 video mode
@@ -87,7 +86,7 @@ elevator::elevator()
              elevator_draw_order_blob,
              Variant{ELEVATOR_MAIN_IDLE_PC, ELEVATOR_MAIN_IDLE_FLAG, ELEVATOR_SOUND_IDLE_PC,
                      ELEVATOR_SOUND_IDLE_FLAG, 0x01, ELEVATOR_DSW1, ELEVATOR_DSW2, ELEVATOR_DSW3, ROT0,
-                     JUMP_FIRE_UP}) { }
+                     JUMP_FIRE_UP, NO_COLLISION}) { }
 #endif
 
 elevator::elevator(const FlashAsset<unsigned char, COMPRESSED> &mainBlob,
@@ -97,9 +96,11 @@ elevator::elevator(const FlashAsset<unsigned char, COMPRESSED> &mainBlob,
   : elevator_main_rom(mainBlob), elevator_sound_rom(soundBlob), elevator_gfx_rom(gfxBlob),
     elevator_draw_order(orderBlob), variant(v), charram(Arena::alloc<uint8_t>(CHARRAM_SIZE)) {
   main_rom = elevator_main_rom.data();
+  main_rom_size = elevator_main_rom.size();
   sound_rom = elevator_sound_rom.data();
   sound_rom_size = elevator_sound_rom.size();
   gfx_rom = elevator_gfx_rom.data();
+  gfx_rom_size = elevator_gfx_rom.size();
   draw_order = elevator_draw_order.data();
 
   for (int b = 0; b < 256; b++) {
@@ -117,11 +118,13 @@ void elevator::reset() {
   memset(scroll, 0, sizeof(scroll));
   memset(colorbank, 0, sizeof(colorbank));
   memset(ay_addr, 0, sizeof(ay_addr));
+  memset(collision, 0, sizeof(collision));
   video_mode = priority = bank_ctrl = 0;
   gfx_ptr = 0;
   soundlatch = 0;
   latch_full = sema2 = nmi_line = nmi_pending = false;
   main_irq = sound_irq = false;
+  ei_shadow[MAIN_CPU] = ei_shadow[SOUND_CPU] = false;
   sound_irq_slices = 0;
   cycles_run[MAIN_CPU] = cycles_run[SOUND_CPU] = 0;
   dac_acc = 0;
@@ -159,10 +162,15 @@ void elevator::start() {
 }
 
 // 6000-7fff: ROM in bank 0; bank 1 reads 0 (ioRead) up to 6fff, ic52 above
+// (0 as well on a board without ic52: alpine)
 void elevator::mapBank() {
   Z80Map &main = maps[MAIN_CPU];
   if (!(bank_ctrl & BANK_SEL)) {
     main.mapRead(BANK_ADDR, MAIN_ROM_END - 1, main_rom + BANK_ADDR);
+    return;
+  }
+  if (main_rom_size <= BANK1_OFS) {
+    main.unmap(BANK_ADDR, MAIN_ROM_END - 1);
     return;
   }
   main.unmap(BANK_ADDR, BANK1_ROM - 1);
@@ -185,7 +193,7 @@ void elevator::ioWrite(unsigned short Addr, unsigned char Value) {
 
 unsigned char elevator::rdMain(unsigned short Addr) {
   if (Addr < MAIN_ROM_END) {
-    return 0;   // bank 1 at 6000-6fff: empty (all other ROM is mapped)
+    return 0;   // bank 1 without ROM: empty (all other ROM is mapped)
   }
   if (Addr >= 0x8800 && Addr < 0x9000) {
     return (Addr & 1) ? MCU_STATUS : MCU_DATA;
@@ -212,17 +220,17 @@ unsigned char elevator::rdMain(unsigned short Addr) {
 unsigned char elevator::rdIo(uint8_t reg) {
   switch (reg) {
     case 0x0: case 0x1: case 0x2: case 0x3:
-      return 0;   // collision registers: never read by this game
+      return collision[reg];
     case 0x4: case 0x5: case 0x6: case 0x7: {
-      const uint8_t v = gfx_ptr < GFX_ROM_SIZE ? gfx_rom[gfx_ptr] : 0;
+      const uint8_t v = gfx_ptr < gfx_rom_size ? gfx_rom[gfx_ptr] : 0;
       gfx_ptr++;
       return v;
     }
     case 0x8: return in0();
-    case 0x9: return 0xff;   // IN1: player 2
+    case 0x9: return in1();
     case 0xa: return variant.dsw1;
     case 0xb: return in2();
-    case 0xc: return IN3_IDLE;
+    case 0xc: return in3();
     case 0xd: return IN4_IDLE | (soundregs[16 * AY_SOUND_STATUS + AY_PORT_A] & 0xf0);
     case 0xf:
       if (ay_addr[0] == AY_PORT_A) {
@@ -255,6 +263,16 @@ uint8_t elevator::in0(void) {
   if (fire && !up) { v &= ~IN0_SHOOT; }
   if ((fire && up) || (keys & BUTTON_B)) { v &= ~IN0_JUMP; }
   return v;
+}
+
+// IN1: player 2
+uint8_t elevator::in1(void) {
+  return 0xff;
+}
+
+// IN3: coin 3 active high (elevator, jungleh), not wired
+uint8_t elevator::in3(void) {
+  return IN3_IDLE;
 }
 
 uint8_t elevator::in2(void) {
@@ -311,8 +329,18 @@ void elevator::wrIo(uint8_t reg, unsigned char Value) {
       bank_ctrl = Value;
       mapBank();
       return;
+    case 0x8:
+      memset(collision, 0, sizeof(collision));
+      return;
+    case 0xf:
+      wrProtection(Value);
+      return;
   }
-  // 8 collision clear, d watchdog, f PAL: ignored
+  // d watchdog: ignored
+}
+
+// d50f: PAL, ignored (alpine: protection latch)
+void elevator::wrProtection(uint8_t) {
 }
 
 unsigned char elevator::rdSound(unsigned short Addr) {
@@ -427,7 +455,7 @@ void elevator::updateNmi(void) {
 // interrupt is pending: the CPU idles out the slice, as the loop would.
 bool elevator::isIdle(uint8_t c) {
   const Z80 &z = cpu[c];
-  if (!(z.IFF & IFF_1)) {
+  if (!(z.IFF & IFF_1) || ei_shadow[c]) {
     return false;
   }
   if (c == MAIN_CPU) {
@@ -452,12 +480,16 @@ int elevator::stepCpu(uint8_t c) {
     ack += NMI_ACK_CYCLES;
   }
   bool &irq = c == MAIN_CPU ? main_irq : sound_irq;
-  if (irq && (z.IFF & IFF_1)) {
+  if (irq && (z.IFF & IFF_1) && !ei_shadow[c]) {
     irq = false;
     IntZ80(&z, INT_RST38);
     ack += IRQ_ACK_CYCLES;
   }
-  return ack + z80StepCycles(z);
+
+  const uint8_t was_on = z.IFF & IFF_1;
+  const int used = z80StepCycles(z);
+  ei_shadow[c] = !was_on && (z.IFF & IFF_1);
+  return ack + used;
 }
 
 // run CPU c up to cycle target of this frame, idle loops end the slice
@@ -489,6 +521,9 @@ void elevator::run_frame(void) {
   cycles_run[MAIN_CPU] -= FRAME_CYCLES[MAIN_CPU];
   cycles_run[SOUND_CPU] -= FRAME_CYCLES[SOUND_CPU];
   publishVideo();
+  if (variant.collision == COLLISION) {
+    checkCollision();
+  }
   main_irq = true;
 }
 
@@ -664,6 +699,10 @@ void GAME_IRAM elevator::drawSprites(uint8_t y0) {
 // FIRST_ROW + LAST_ROW - 1 - row turned 180 degrees; reversing the whole
 // strip buffer turns it (the crop is symmetric, native x 8..247 or none).
 void GAME_IRAM elevator::render_row(short row) {
+  if (variant.orientation == ROT270) {
+    renderRot270(row);
+    return;
+  }
   if (row < FIRST_ROW || row >= LAST_ROW) {
     return;
   }
@@ -697,6 +736,255 @@ void GAME_IRAM elevator::renderStrip(short row) {
     }
     if (video.mode & (MODE_LAYER1 << (plane - 1))) {
       drawLayer(plane - 1, y0);
+    }
+  }
+}
+
+// ---- ROT270 (alpine) ----
+//
+// The screen is turned: native x runs up the panel, native line y across.
+// Panel strip row shows native x 271 - 8 row - l on its line l (strips 2..33
+// = native x 255..0), panel column = native line y - 16.
+//
+//   native 256 x 224              panel 224 x 256 (strips 2..33)
+//   y 16 +---------> x 255        x 255 +-----------> y 239
+//        |                              |
+//   y 239 v                         x 0  v
+
+static constexpr uint8_t ROT_FIRST_ROW = 2, ROT_LAST_ROW = 34;
+static constexpr uint8_t VIS_BOTTOM = 239;
+
+static inline uint8_t planePixel(const uint8_t *c, uint8_t bit) {
+  return ((c[0] >> bit) & 1) | (((c[PLANE] >> bit) & 1) << 1) | (((c[2 * PLANE] >> bit) & 1) << 2);
+}
+
+void GAME_IRAM elevator::renderRot270(short row) {
+  if (row < ROT_FIRST_ROW || row >= ROT_LAST_ROW) {
+    return;
+  }
+
+  const uint8_t x0 = (uint8_t)(264 - 8 * row);   // native x on line 7
+  const uint16_t bg = palette[8 * (video.colorbank[1] & 7)];
+  for (int i = 0; i < 8 * ROT_WIDTH; i++) {
+    frame_buffer[i] = bg;
+  }
+
+  const uint8_t *order = draw_order + 4 * (video.prio & 0x1f);
+  for (uint8_t i = 0; i < 4; i++) {
+    const uint8_t plane = order[i];
+    if (plane == 0) {
+      drawSpritesRot(x0);
+      continue;
+    }
+    if (video.mode & (MODE_LAYER1 << (plane - 1))) {
+      drawLayerRot(plane - 1, x0);
+    }
+  }
+}
+
+// tilemap w on native x0..x0+7 (MAME copy_layer, as drawLayer): native x
+// shows tile column c = (x - scrollx) >> 3, at most two columns per strip;
+// each column's lines move by colscroll[c] + scrolly
+void GAME_IRAM elevator::drawLayerRot(uint8_t w, uint8_t x0) {
+  static const int8_t FUDGE1[LAYERS] = {3, 1, -1};
+  static const int8_t FUDGE2[LAYERS] = {8, 10, 12};
+
+  const uint8_t sx = video.scroll[2 * w];
+  const uint8_t sy = video.scroll[2 * w + 1];
+  const uint8_t scrollx = (uint8_t)(-(sx & 0xf8) + ((sx + FUDGE1[w]) & 7) + FUDGE2[w]);
+  const uint8_t cb = w == 2 ? video.colorbank[1] : video.colorbank[0] >> (4 * w);
+  const uint8_t *chars = charram + ((cb & 0x08) ? CHAR_BANK : 0);
+  const uint16_t *pal = &palette[8 * (cb & 7)];
+  const uint8_t *map = video.tilemap[w];
+
+  // i = x - x0 = 0..7: tile pixel k = x0 - scrollx + i
+  const uint8_t k0 = (uint8_t)(x0 - scrollx);
+  uint8_t i = 0;
+  while (i < 8) {
+    const uint8_t c = (uint8_t)(k0 + i) >> 3;
+    const uint8_t bit0 = (k0 + i) & 7;
+    const uint8_t n = 8 - bit0 < 8 - i ? 8 - bit0 : 8 - i;   // pixels in this column
+    const uint8_t dy = video.colscroll[32 * w + c] + sy;
+
+    for (uint8_t y = VIS_TOP; y <= VIS_BOTTOM; y++) {
+      const uint8_t srcy = y + dy;
+      const uint8_t code = map[(srcy >> 3) * 32 + c];
+      const uint32_t px = charRow(chars + 8 * code + (srcy & 7)) >> (4 * bit0);
+      if (!px) {
+        continue;
+      }
+      uint16_t *dst = frame_buffer + (7 - i) * ROT_WIDTH + (y - VIS_TOP);
+      for (uint8_t j = 0; j < n; j++, dst -= ROT_WIDTH) {
+        const uint8_t p = (px >> (4 * j)) & 7;
+        if (p) {
+          *dst = pal[p];
+        }
+      }
+    }
+    i += n;
+  }
+}
+
+// 16x16 sprites on native x0..x0+7, drawn at x and x - 256, clipped to
+// native x 3..254 and lines 16..239
+void GAME_IRAM elevator::drawSpritesRot(uint8_t x0) {
+  for (int s = 0; s < active_sprites; s++) {
+    const sprite_S &d = sprite[s];
+    const uint16_t *pal = &palette[8 * d.color];
+    const uint8_t *bank = charram + (d.flags ? CHAR_BANK : 0) + 8 * 4 * d.code;
+
+    for (uint8_t i = 0; i < 8; i++) {
+      const uint8_t x = x0 + i;
+      const uint8_t xx = (uint8_t)(x - d.x);
+      if (xx >= 16 || x < SPRITE_X_MIN || x > SPRITE_X_MAX) {
+        continue;
+      }
+      const uint8_t sxx = d.flip_x ? 15 - xx : xx;
+      uint16_t *line = frame_buffer + (7 - i) * ROT_WIDTH;
+
+      for (uint8_t yy = 0; yy < 16; yy++) {
+        const int y = d.y + yy;
+        if (y < VIS_TOP || y > VIS_BOTTOM) {
+          continue;
+        }
+        const uint8_t r = d.flip_y ? 15 - yy : yy;
+        const uint8_t *c = bank + 8 * (2 * (r >> 3) + (sxx >> 3)) + (r & 7);
+        const uint8_t p = planePixel(c, sxx & 7);
+        if (p) {
+          line[y - VIS_TOP] = pal[p];
+        }
+      }
+    }
+  }
+}
+
+// ---- Collision registers ----
+//
+// d400-d402: sprite/sprite, bit (n & 7) of register n >> 3 (sprites 0x18-0x1f
+// in d402) marks the higher sprite of a touching pair; d403 b0-2: a sprite
+// touches tilemap 1-3. Opaque = pen not 0. No flip support (alpine only).
+
+static constexpr uint8_t COLL_SPRITE_LAYER = 3;
+static constexpr uint8_t LAST_SPRITE = SPRITES - 1;   // marks the lower sprite of its pair
+
+// opaque pixels of a sprite (4 RAM bytes) as 16 rows, bit xx = column xx
+void elevator::spriteMask(const uint8_t *s, uint16_t mask[16]) {
+  const uint8_t *bank = charram + ((s[3] & 0x40) ? CHAR_BANK : 0) + 8 * 4 * (s[3] & 0x3f);
+  const bool flip_x = s[2] & 1, flip_y = s[2] & 2;
+  for (uint8_t yy = 0; yy < 16; yy++) {
+    const uint8_t r = flip_y ? 15 - yy : yy;
+    const uint8_t *c = bank + 8 * 2 * (r >> 3) + (r & 7);
+    uint16_t m = (uint16_t)((c[0] | c[PLANE] | c[2 * PLANE]) |
+                            ((c[8] | c[8 + PLANE] | c[8 + 2 * PLANE]) << 8));
+    if (flip_x) {
+      uint16_t f = 0;
+      for (uint8_t b = 0; b < 16; b++) {
+        f |= ((m >> b) & 1) << (15 - b);
+      }
+      m = f;
+    }
+    mask[yy] = m;
+  }
+}
+
+// opaque pixels of live tilemap w on native line y, x .. x + 15 (bit i =
+// x + i, wraps at 256), scrolled as drawn (MAME copy_layer)
+uint16_t elevator::layerMask(uint8_t w, uint8_t x, uint8_t y) {
+  static const int8_t FUDGE1[LAYERS] = {3, 1, -1};
+  static const int8_t FUDGE2[LAYERS] = {8, 10, 12};
+
+  const uint8_t sx = scroll[2 * w];
+  const uint8_t scrollx = (uint8_t)(-(sx & 0xf8) + ((sx + FUDGE1[w]) & 7) + FUDGE2[w]);
+  const uint8_t cb = w == 2 ? colorbank[1] : colorbank[0] >> (4 * w);
+  const uint8_t *chars = charram + ((cb & 0x08) ? CHAR_BANK : 0);
+  const uint8_t *map = &memory[TILEMAP_OFS + w * TILEMAP_SIZE];
+
+  uint16_t mask = 0;
+  uint8_t i = 0;
+  while (i < 16) {
+    const uint8_t k = (uint8_t)(x + i - scrollx);
+    const uint8_t c = k >> 3, bit = k & 7;
+    const uint8_t srcy = y + memory[COLSCROLL_OFS + 32 * w + c] + scroll[2 * w + 1];
+    const uint8_t *ch = chars + 8 * map[(srcy >> 3) * 32 + c] + (srcy & 7);
+    const uint8_t opaque = (uint8_t)((ch[0] | ch[PLANE] | ch[2 * PLANE]) >> bit);
+    mask |= (uint16_t)(opaque << i);
+    i += 8 - bit;
+  }
+  return mask;
+}
+
+// MAME check_sprite_sprite_collision + check_sprite_layer_collision on the
+// shown sprite page; ORs into the registers until the game clears them
+void elevator::checkCollision(void) {
+  if (!(video_mode & MODE_SPRITES)) {
+    return;
+  }
+
+  const uint8_t *spr = &memory[SPR_OFS + ((video_mode & MODE_SPR_PAGE) ? SPR_SIZE : 0)];
+  uint16_t mask[SPRITES][16];
+  uint8_t sx[SPRITES], sy[SPRITES];
+  bool on[SPRITES] = {};
+  for (uint8_t n = 0; n < SPRITES; n++) {
+    if (n >= NO_SPRITE_FIRST && n <= NO_SPRITE_LAST) {
+      continue;
+    }
+    sx[n] = spr[4 * n] - 1;
+    sy[n] = SPRITE_Y_BASE - spr[4 * n + 1];
+    on[n] = sy[n] < SPRITE_Y_BASE;
+    if (on[n]) {
+      spriteMask(&spr[4 * n], mask[n]);
+    }
+  }
+
+  // sprite/sprite: overlap of the two masks, MAME's rough test first
+  for (uint8_t a = 0; a < SPRITES; a++) {
+    if (!on[a]) {
+      continue;
+    }
+    for (uint8_t b = a + 1; b < SPRITES; b++) {
+      if (!on[b] || abs((int8_t)sx[a] - (int8_t)sx[b]) >= 16 || abs((int8_t)sy[a] - (int8_t)sy[b]) >= 16) {
+        continue;
+      }
+
+      // the lower of each coordinate at 0, the other at the distance; MAME's
+      // pixel test finds nothing 16 or more apart (pairs across the x wrap)
+      const int ax = sx[a] < sx[b] ? 0 : sx[a] - sx[b], bx = sx[a] < sx[b] ? sx[b] - sx[a] : 0;
+      const int ay = sy[a] < sy[b] ? 0 : sy[a] - sy[b], by = sy[a] < sy[b] ? sy[b] - sy[a] : 0;
+      if (ax >= 16 || bx >= 16 || ay >= 16 || by >= 16) {
+        continue;
+      }
+      const int miny = ay > by ? ay : by;
+      bool hit = false;
+      for (int y = miny; y < 16 && !hit; y++) {
+        const uint32_t ma = (uint32_t)mask[a][y - ay] << ax, mb = (uint32_t)mask[b][y - by] << bx;
+        hit = (ma & mb & 0xffff) != 0;
+      }
+      if (!hit) {
+        continue;
+      }
+
+      const uint8_t marked = b == LAST_SPRITE ? a : b;
+      const uint8_t reg = (marked >> 3) == 3 ? 2 : marked >> 3;
+      collision[reg] |= 1 << (marked & 7);
+    }
+  }
+
+  // sprite/layer: any opaque sprite pixel over an opaque tile pixel
+  for (uint8_t n = 0; n < SPRITES; n++) {
+    if (!on[n]) {
+      continue;
+    }
+    for (uint8_t w = 0; w < LAYERS; w++) {
+      const uint8_t bit = 1 << w;
+      if (!(video_mode & (MODE_LAYER1 << w)) || (collision[COLL_SPRITE_LAYER] & bit)) {
+        continue;
+      }
+      for (uint8_t yy = 0; yy < 16; yy++) {
+        if (mask[n][yy] && (mask[n][yy] & layerMask(w, sx[n], sy[n] + yy))) {
+          collision[COLL_SPRITE_LAYER] |= bit;
+          break;
+        }
+      }
     }
   }
 }
