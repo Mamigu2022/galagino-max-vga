@@ -1,0 +1,288 @@
+#include <stdio.h>
+#include <string.h>
+#include <unity.h>
+
+// Pac-Man with its RAM and ROM served by the shared memory map (mappedZ80):
+// the game must do exactly what it did with its own address compare chain.
+// RAM and CPU hash to the values recorded with the old handlers, in attract
+// and with a coin, a start and stick input. ROM headers come from romconv;
+// without them the tests are skipped.
+#if __has_include("../../src/machines/pacman/pacman_rom.h")
+#define HAVE_ROM 1
+#define ENABLE_PACMAN
+#if __has_include("../../src/machines/mspacman/mspacman_rom.h") && \
+    __has_include("../../src/machines/theglob/theglob_rom.h") && \
+    __has_include("../../src/machines/pengo/pengo_rom.h") && \
+    __has_include("../../src/machines/alibaba/alibaba_rom.h") && \
+    __has_include("../../src/machines/crush/crush_rom.h") && \
+    __has_include("../../src/machines/eyes/eyes_rom.h") && \
+    __has_include("../../src/machines/lizwiz/lizwiz_rom.h") && \
+    __has_include("../../src/machines/mrtnt/mrtnt_rom.h")
+#define HAVE_FAMILY 1
+#define ENABLE_MSPACMAN
+#define ENABLE_THEGLOB
+#define ENABLE_PENGO
+#define ENABLE_ALIBABA
+#define ENABLE_CRUSH
+#define ENABLE_EYES
+#define ENABLE_LIZWIZ
+#define ENABLE_MRTNT
+#endif
+#include "../../src/emulation/lzma/LzmaDec.c"
+#include "../../src/emulation/arena.cpp"
+#include "../../src/cpus/z80/Z80.c"
+#include "../../src/machines/tileaddr.cpp"
+#include "../../src/emulation/namco_wsg.cpp"
+#define private public
+#define protected public
+#ifndef PACMAN_REFERENCE  // reference run: pacman.cpp before the map
+#include "../../src/machines/mappedZ80.cpp"
+#endif
+#include "../../src/machines/pacman/pacman.cpp"
+#ifdef HAVE_FAMILY
+#include "../../src/machines/mspacman/mspacman.cpp"
+#include "../../src/machines/theglob/theglob.cpp"
+#include "../../src/machines/pengo/pengo.cpp"
+#include "../../src/machines/alibaba/alibaba.cpp"
+#include "../../src/machines/crush/crush.cpp"
+#include "../../src/machines/eyes/eyes.cpp"
+#include "../../src/machines/lizwiz/lizwiz.cpp"
+#include "../../src/machines/mrtnt/mrtnt.cpp"
+#endif
+#undef private
+#undef protected
+#endif
+
+void setUp(void) {}
+void tearDown(void) {}
+
+#ifdef HAVE_ROM
+static Input input;
+static unsigned short frame_buffer[224 * 8];
+static sprite_S sprites[128];
+static unsigned char memory[RAMSIZE];
+static machineBase *machine;
+static unsigned int keys;
+
+unsigned int Input::buttons_get(void) { return keys; }
+bool Input::demoSoundsOff(void) { return false; }
+
+// accesses since the last clear: all, served by the map, into 0xa000-0xbfff
+static uint32_t accesses, mapped, aboveRom;
+static const Z80Map *activeMap(void) { return static_cast<mappedZ80 *>(machine)->z80Map; }
+static void tally(const uint8_t *page, unsigned short a) {
+  accesses++;
+  mapped += page != nullptr;
+  aboveRom += a >= 0xa000 && a < 0xc000;
+}
+
+extern "C" {
+unsigned char OpZ80_INL(unsigned short a) {
+  tally(activeMap()->fetchPage(a), a);
+  return machine->opZ80(a);
+}
+unsigned char OpPrefixZ80_INL(unsigned short a) {
+  tally(activeMap()->readPage(a), a);
+  return machine->opPrefixZ80(a);
+}
+unsigned char RdZ80(unsigned short a) {
+  tally(activeMap()->readPage(a), a);
+  return machine->rdZ80(a);
+}
+void WrZ80(unsigned short a, unsigned char v) {
+  tally(activeMap()->writePage(a), a);
+  machine->wrZ80(a, v);
+}
+unsigned char InZ80(unsigned short p) { return machine->inZ80(p); }
+void OutZ80(unsigned short p, unsigned char v) { machine->outZ80(p, v); }
+void PatchZ80(Z80 *) {}
+word LoopZ80(Z80 *) { return INT_NONE; }
+}
+
+// FNV-1a
+static uint32_t hash(uint32_t h, const void *p, uint32_t n) {
+  const uint8_t *b = (const uint8_t *)p;
+  for (uint32_t i = 0; i < n; i++) {
+    h = (h ^ b[i]) * 16777619u;
+  }
+  return h;
+}
+
+// the machine's lifecycle as emulation_start() runs it
+template <class M> static void boot(void) {
+  static bool arena = false;
+  if (!arena) {
+    Arena::init();
+    arena = true;
+  }
+  delete machine;
+  Arena::reset();  // as the menu does between games
+  machine = new M();
+  machine->init(&input, frame_buffer, sprites, memory);
+  machine->reset();
+  machine->start();
+  machine->start();
+}
+
+static const uint32_t PACMAN_RAM = 0x1100;   // 0x4000-0x4fff, sprite RAM 2 at 0x5060
+static const uint32_t ALIBABA_RAM = 0x1400;  // and its RAM at 0x9000-0x93ff
+
+// RAM, sound registers and CPU after `frames` frames
+template <class M> static uint32_t run(int frames, bool play, uint32_t ram) {
+  boot<M>();
+  uint32_t seed = 3;
+  for (int f = 0; f < frames; f++) {
+    keys = 0;
+    if (play) {
+      seed = seed * 1664525u + 1013904223u;
+      static const unsigned int dirs[4] = {BUTTON_UP, BUTTON_DOWN, BUTTON_LEFT, BUTTON_RIGHT};
+      keys = f % 2400 >= 400 && f % 2400 < 410 ? BUTTON_COIN : 0;
+      keys |= f % 2400 >= 500 && f % 2400 < 510 ? BUTTON_START : 0;
+      keys |= f % 2400 > 600 ? dirs[(seed >> 20) & 3] : 0;
+    }
+    machine->run_frame();
+  }
+  keys = 0;
+
+  const Z80 &z = machine->cpu[0];  // the family has one CPU
+  uint32_t h = hash(2166136261u, &z, offsetof(Z80, R) + 1);
+  h = hash(h, memory, ram);
+  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+}
+
+template <class M>
+static void check(const char *name, int frames, bool play, uint32_t expect, uint32_t ram = PACMAN_RAM) {
+  const uint32_t h = run<M>(frames, play, ram);
+  printf("%s %d frames%s: hash 0x%08x, started %d\n", name, frames, play ? " play" : "", h,
+         machine->game_started);
+#ifndef PACMAN_REFERENCE  // the reference run only prints
+  TEST_ASSERT_EQUAL_HEX32(expect, h);
+  TEST_ASSERT_TRUE(machine->game_started);
+#endif
+}
+
+static void test_pacman(void) {
+  check<pacman>("pacman", 600, false, 0x98a72663);
+  check<pacman>("pacman", 6000, false, 0x7d90a406);
+  check<pacman>("pacman", 3000, true, 0x8c1a70dd);
+  check<pacman>("pacman", 12000, true, 0xbc9b817a);
+}
+
+// The subclasses, each with its own ROM layout, traps or decryption. The
+// hashes were recorded while they still had their own handlers.
+#ifdef HAVE_FAMILY
+static void runFrames(int frames, unsigned int held) {
+  keys = held;
+  for (int f = 0; f < frames; f++) {
+    machine->run_frame();
+  }
+  keys = 0;
+}
+
+// Pac-Man program RAM 0x4e00: 1 attract, 2 credit inserted, 3 game running
+static const uint16_t GAME_MODE = 0x0e00;
+static const uint8_t MODE_PLAYING = 3;
+
+static void test_mspacman_starts_a_game(void) {
+  boot<mspacman>();
+  runFrames(600, 0);
+  runFrames(10, BUTTON_COIN);
+  runFrames(60, 0);
+  runFrames(10, BUTTON_START);
+  runFrames(300, 0);
+  TEST_ASSERT_EQUAL_UINT8(MODE_PLAYING, memory[GAME_MODE]);
+}
+
+// the bootleg has no decode latch: every former trap address is plain ROM
+static void test_mspacman_rom_is_plain(void) {
+  accesses = mapped = aboveRom = 0;
+  run<mspacman>(12000, true, PACMAN_RAM);
+  printf("mspacman mapped %u per mille, aboveRom %u\n", (unsigned)(1000ull * mapped / accesses),
+         (unsigned)aboveRom);
+  TEST_ASSERT_EQUAL_UINT32(0, aboveRom);
+  TEST_ASSERT_GREATER_THAN_UINT32(990, (uint32_t)(1000ull * mapped / accesses));  // per mille
+
+  static const uint16_t FORMER_TRAPS[] = {0x0038, 0x03b0, 0x1600, 0x2120, 0x3ff0, 0x3ff8, 0x8000, 0x97f0};
+  for (uint16_t a : FORMER_TRAPS) {
+    TEST_ASSERT_NOT_NULL(activeMap()->readPage(a));
+  }
+}
+
+static void test_mspacman_boots_the_same_twice(void) {
+  const uint32_t first = run<mspacman>(3000, true, PACMAN_RAM);
+  TEST_ASSERT_EQUAL_HEX32(first, run<mspacman>(3000, true, PACMAN_RAM));
+}
+
+// The one program byte the game runs that differs between the two bootleg
+// sets: CP (HL) in mspacmab, where Ms. Pac-Man pauses a frame per dot; the
+// dump in mspacmbe skips that and the speed patterns (speed-up hack).
+static const uint16_t SPEED_BYTE = 0x180b;
+static const uint8_t NORMAL_SPEED = 0xbe;
+
+// Hashes of the set romconv built from (mspacmab.zip, else mspacmbe.zip);
+// not comparable with the original set's
+static void test_mspacman(void) {
+  boot<mspacman>();
+  const bool normal = activeMap()->readPage(SPEED_BYTE)[Z80Map::offset(SPEED_BYTE)] == NORMAL_SPEED;
+  printf("mspacman set: %s\n", normal ? "mspacmab" : "mspacmbe");
+  check<mspacman>("mspacman", 6000, false, normal ? 0x965b9204 : 0x662f2f9e);
+  check<mspacman>("mspacman", 12000, true, normal ? 0x5bf97b6d : 0xb318f137);
+}
+
+static void test_theglob(void) {
+  check<theglob>("theglob", 6000, false, 0x3f63bd69);
+  check<theglob>("theglob", 12000, true, 0x566a1e4f);
+}
+
+static void test_pengo(void) {
+  check<pengo>("pengo", 6000, false, 0xc32dec34);
+  check<pengo>("pengo", 12000, true, 0xa068a7eb);
+}
+
+static void test_alibaba(void) {
+  check<alibaba>("alibaba", 6000, false, 0x2cd4de44, ALIBABA_RAM);
+  check<alibaba>("alibaba", 12000, true, 0xbb47f539, ALIBABA_RAM);
+}
+
+static void test_crush(void) {
+  check<crush>("crush", 6000, false, 0xc51ad5ab);
+  check<crush>("crush", 12000, true, 0xc89b7d1e);
+}
+
+static void test_eyes(void) {
+  check<eyes>("eyes", 6000, false, 0x0829711c);
+  check<eyes>("eyes", 12000, true, 0xaffa13bd);
+}
+
+static void test_lizwiz(void) {
+  check<lizwiz>("lizwiz", 6000, false, 0xc2eb0836);
+  check<lizwiz>("lizwiz", 12000, true, 0x247ec50f);
+}
+
+static void test_mrtnt(void) {
+  check<mrtnt>("mrtnt", 6000, false, 0x98cdc6c7);
+  check<mrtnt>("mrtnt", 12000, true, 0x256a6476);
+}
+#endif
+#endif
+
+int main(int, char **) {
+  UNITY_BEGIN();
+#ifdef HAVE_ROM
+  RUN_TEST(test_pacman);
+#ifdef HAVE_FAMILY
+  RUN_TEST(test_mspacman_starts_a_game);
+  RUN_TEST(test_mspacman_rom_is_plain);
+  RUN_TEST(test_mspacman_boots_the_same_twice);
+  RUN_TEST(test_mspacman);
+  RUN_TEST(test_theglob);
+  RUN_TEST(test_pengo);
+  RUN_TEST(test_alibaba);
+  RUN_TEST(test_crush);
+  RUN_TEST(test_eyes);
+  RUN_TEST(test_lizwiz);
+  RUN_TEST(test_mrtnt);
+#endif
+#endif
+  return UNITY_END();
+}

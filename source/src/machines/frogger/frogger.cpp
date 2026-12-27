@@ -17,31 +17,24 @@ frogger::frogger()
     frogger_tilemap(frogger_tilemap_blob) { }
 
 void frogger::start(void) {
-  rom_cpu1_ptr = frogger_rom_cpu1.data();
-  rom_cpu2_ptr = frogger_rom_cpu2.data();
+  // 12 KB main ROM and 2 KB RAM, 6 KB audio ROM and 1 KB RAM. Tile RAM
+  // (0xa800) and sprite RAM (0xb000) are write only: ioWrite.
+  maps[0].mapRead(0x0000, 0x2fff, frogger_rom_cpu1.data());
+  maps[0].mapRead(0x8000, 0x87ff, memory);
+  maps[0].mapWrite(0x8000, 0x87ff, memory);
+  maps[1].mapRead(0x0000, 0x17ff, frogger_rom_cpu2.data());
+  maps[1].mapRead(0x4000, 0x43ff, memory + 0x1000);
+  maps[1].mapWrite(0x4000, 0x43ff, memory + 0x1000);
+  selectCpu(0, maps[0]);
 
   // rule D7: no first unpack after the emulation task started
   frogger_tilemap.data();
   frogger_sprites.data();
 }
 
-unsigned char frogger::opZ80(unsigned short Addr) {
-  if (current_cpu == 0)
-    return rom_cpu1_ptr[Addr];
-  else
-    return rom_cpu2_ptr[Addr];
-}
-
-unsigned char frogger::rdZ80(unsigned short Addr) {
-  // frogger main cpu
+// main CPU: I/O; the audio CPU has nothing to read outside its map
+unsigned char frogger::ioRead(unsigned short Addr) {
   if(current_cpu == 0) {
-
-    if(Addr < 16384)
-      return rom_cpu1_ptr[Addr];
-
-    // 0x8000 - 0x87ff - main RAM
-    if((Addr & 0xf800) == 0x8000) return memory[Addr - 0x8000];
-    
     // frogger reads from $4000 and if that returns $55 it jumps t0 $4001
     if(Addr == 0x4000) return 0x00;
     
@@ -77,26 +70,13 @@ unsigned char frogger::rdZ80(unsigned short Addr) {
       // e006 = ???      
       return retval;
     }
-  } else {
-    // frogger audio cpu
-    if(Addr <  6144) return rom_cpu2_ptr[Addr];
-    
-    // main ram
-    if((Addr & 0xfc00) == 0x4000) return memory[Addr - 0x4000 + 0x1000];
   }
   return 0xff;
 }
 
-void frogger::wrZ80(unsigned short Addr, unsigned char Value) {
+void frogger::ioWrite(unsigned short Addr, unsigned char Value) {
   // frogger main cpu 
   if(current_cpu == 0) {
-    
-    // main ram
-    if((Addr & 0xf800) == 0x8000) {
-      memory[Addr - 0x8000] = Value;
-      return;
-    }
-    
     // tile ram
     if((Addr & 0xfc00) == 0xa800) {
       if(!game_started && Addr == 0xa800 + 800 && Value == 1)
@@ -153,14 +133,6 @@ void frogger::wrZ80(unsigned short Addr, unsigned char Value) {
       if(Addr == 0xd006) return;  // ignore write to first 8255 control register	
       if(Addr == 0xe006) return;  // ignore write to second 8255 control register
     }
-  } else {
-    // frogger audio cpu
-    if((Addr & 0xfc00) == 0x4000) {
-      memory[Addr - 0x4000 + 0x1000] = Value;
-      return;
-    }
-    
-    if((Addr & 0xf000) == 0x6000) return;
   }
 }
 
@@ -213,12 +185,11 @@ unsigned char frogger::inZ80(unsigned short Port) {
 }
 
 void frogger::run_frame(void) {
-  current_cpu = 0;
   for(int i=0;i<INST_PER_FRAME;i++) {
     // audio CPU speed is crucial here as it determines the
     // audio playback rate
-    current_cpu=0; StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
-    current_cpu=1; StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
+    selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
+    selectCpu(1, maps[1]); StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
 
     // "latch" interrupt until CPU has them enabled
     if(snd_irq_state & 2 && cpu[1].IFF & IFF_1) {
@@ -228,7 +199,7 @@ void frogger::run_frame(void) {
   }
       
   if(irq_enable[0]) {
-    current_cpu = 0;
+    selectCpu(0, maps[0]);
     IntZ80(&cpu[0], INT_NMI);
   }
 }

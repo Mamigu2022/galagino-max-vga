@@ -2,7 +2,7 @@
 #include "../hal/hal.h"
 #include "emulation.h"
 #include "input.h"
-#include "../machines/machineBase.h"
+#include "../machines/mappedZ80.h"
 
 // A hung emulation task panics after this many seconds without a frame.
 static const uint32_t EMULATION_WDT_TIMEOUT_S = 8;
@@ -139,11 +139,14 @@ HAL_FAST_CODE void emulation_task(void *p) {
   }
 }
 
-unsigned char OpZ80_INL(unsigned short Addr) {
-  return currentMachine->opZ80(Addr);
+// The Z80 core's memory access, once per opcode byte and operand: in IRAM
+// for every game. Every Z80 machine is a mappedZ80: the page lookup runs
+// here, the machine is called only for unmapped pages.
+HAL_FAST_CODE unsigned char OpZ80_INL(unsigned short Addr) {
+  return mappedZ80::fetch(Addr);
 }
 
-unsigned char OpPrefixZ80_INL(unsigned short Addr) {
+HAL_FAST_CODE unsigned char OpPrefixZ80_INL(unsigned short Addr) {
   return currentMachine->opPrefixZ80(Addr);
 }
 
@@ -155,12 +158,12 @@ unsigned char InZ80(unsigned short Port) {
   return currentMachine->inZ80(Port);
 }
 
-void WrZ80(unsigned short Addr, unsigned char Value) {
-  currentMachine->wrZ80(Addr, Value);
+HAL_FAST_CODE void WrZ80(unsigned short Addr, unsigned char Value) {
+  mappedZ80::write(Addr, Value);
 }
 
-unsigned char RdZ80(unsigned short Addr) {
-  return currentMachine->rdZ80(Addr);
+HAL_FAST_CODE unsigned char RdZ80(unsigned short Addr) {
+  return mappedZ80::read(Addr);
 }
 
 void PatchZ80(Z80 *R) {

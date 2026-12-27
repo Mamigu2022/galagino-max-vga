@@ -20,8 +20,17 @@ void turtles::start() {
   ignoreFireButton = 1;
   game_started = 1;
 
-  rom_main_ptr = turtles_main_rom.data();
-  rom_audio_ptr = turtles_audio_rom.data();
+  mapBoard(turtles_main_rom.data(), CPU1_ROM_SIZE, turtles_audio_rom.data(), memory + CPU2_RAM_OFFSET);
+  mapRam();
+}
+
+// main RAM and video RAM; the attributes, sprites and extra RAM at 0x9800
+// share a page with a hole
+void turtles::mapRam() {
+  maps[0].mapRead(CPU1_RAM_ADDR, CPU1_RAM_ADDR + CPU1_RAM_SIZE - 1, memory + CPU1_RAM_OFFSET);
+  maps[0].mapWrite(CPU1_RAM_ADDR, CPU1_RAM_ADDR + CPU1_RAM_SIZE - 1, memory + CPU1_RAM_OFFSET);
+  maps[0].mapRead(CPU1_VRAM_ADDR, CPU1_VRAM_ADDR + CPU1_VRAM_SIZE - 1, memory + CPU1_VRAM_OFFSET);
+  maps[0].mapWrite(CPU1_VRAM_ADDR, CPU1_VRAM_ADDR + CPU1_VRAM_SIZE - 1, memory + CPU1_VRAM_OFFSET);
 }
 
 void turtles::run_frame(void) {
@@ -29,8 +38,8 @@ void turtles::run_frame(void) {
   // 16ms=62.5Hz vs hardware's 60.606Hz). Reduce iterations to compensate.
   static constexpr int TURTLES_IPF = 1150;
   for(int i = 0; i < TURTLES_IPF; i++) {
-    current_cpu=0; StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
-    current_cpu=1; StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
+    selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
+    selectCpu(1, maps[1]); StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
 
     if((snd_irq_state & 0x08) && (cpu[1].IFF & IFF_1)) {
       IntZ80(&cpu[1], INT_RST38);
@@ -39,30 +48,14 @@ void turtles::run_frame(void) {
   }
 
   if(irq_enable[0]) {
-    current_cpu = 0;
+    selectCpu(0, maps[0]);
     IntZ80(&cpu[0], INT_NMI);
   }
 }
 
-unsigned char turtles::opZ80(unsigned short Addr) {
-  if (current_cpu == 0 && Addr < CPU1_ROM_SIZE)
-    return rom_main_ptr[Addr];
-  if (current_cpu == 1 && Addr < CPU2_ROM_SIZE)
-    return rom_audio_ptr[Addr];
-  return 0x00;
-}
-
-unsigned char turtles::rdZ80(unsigned short Addr) {
+// main CPU: RAM at 0x9800 and I/O; the audio CPU has nothing to read outside its map
+unsigned char turtles::ioRead(unsigned short Addr) {
   if (current_cpu == 0) {
-    if (Addr < CPU1_ROM_SIZE)
-      return rom_main_ptr[Addr];
-
-    if (Addr >= CPU1_RAM_ADDR && Addr < CPU1_RAM_ADDR + CPU1_RAM_SIZE)
-      return memory[Addr - CPU1_RAM_ADDR];
-
-    if (Addr >= CPU1_VRAM_ADDR && Addr < CPU1_VRAM_ADDR + CPU1_VRAM_SIZE)
-      return memory[CPU1_VRAM_OFFSET + Addr - CPU1_VRAM_ADDR];
-
     if (Addr >= CPU1_ATTR_ADDR && Addr < CPU1_ATTR_ADDR + CPU1_ATTR_SIZE)
       return memory[CPU1_ATTR_OFFSET + Addr - CPU1_ATTR_ADDR];
 
@@ -113,27 +106,11 @@ unsigned char turtles::rdZ80(unsigned short Addr) {
     if (Addr == 0xA800) // watchdog
       return 0xFF;
   }
-  else {
-    // Audio CPU
-    if (Addr < CPU2_ROM_SIZE)
-      return rom_audio_ptr[Addr];
-
-    if (Addr >= CPU2_RAM_ADDR && Addr < CPU2_RAM_ADDR + CPU2_RAM_SIZE)
-      return memory[CPU2_RAM_OFFSET + Addr - CPU2_RAM_ADDR];
-  }
   return 0xFF;
 }
 
-void turtles::wrZ80(unsigned short Addr, unsigned char Value) {
+void turtles::ioWrite(unsigned short Addr, unsigned char Value) {
   if (current_cpu == 0) {
-    if (Addr >= CPU1_RAM_ADDR && Addr < CPU1_RAM_ADDR + CPU1_RAM_SIZE) {
-      memory[Addr - CPU1_RAM_ADDR] = Value;
-      return;
-    }
-    if (Addr >= CPU1_VRAM_ADDR && Addr < CPU1_VRAM_ADDR + CPU1_VRAM_SIZE) {
-      memory[CPU1_VRAM_OFFSET + Addr - CPU1_VRAM_ADDR] = Value;
-      return;
-    }
     if (Addr >= CPU1_ATTR_ADDR && Addr < CPU1_ATTR_ADDR + CPU1_ATTR_SIZE) {
       memory[CPU1_ATTR_OFFSET + Addr - CPU1_ATTR_ADDR] = Value;
       return;
@@ -178,14 +155,7 @@ void turtles::wrZ80(unsigned short Addr, unsigned char Value) {
       }
     }
   }
-  else {
-    // Audio CPU
-    if (Addr >= CPU2_RAM_ADDR && Addr < CPU2_RAM_ADDR + CPU2_RAM_SIZE) {
-      memory[CPU2_RAM_OFFSET + Addr - CPU2_RAM_ADDR] = Value;
-      return;
-    }
-    if (Addr >= 0x9000 && Addr < 0xA000) return; // audio filters, ignored
-  }
+  // audio CPU: only its filters at 0x9000 are left, ignored
 }
 
 void turtles::prepare_frame(void) {

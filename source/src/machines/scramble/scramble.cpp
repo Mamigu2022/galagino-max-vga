@@ -22,8 +22,15 @@ void scramble::start() {
   stars_init();
   ignoreFireButton = 1;
 
-  rom_main_ptr = scramble_main_rom.data();
-  rom_audio_ptr = scramble_audio_rom.data();
+  mapBoard(scramble_main_rom.data(), CPU1_ROM_SIZE, scramble_audio_rom.data(), cpu2_ram);
+  // main RAM, video RAM and the video RAM's mirror at 0x4c00
+  static const uint16_t VRAM_MIRROR = CPU1_VRAM_ADDR + CPU1_VRAM_SIZE;
+  maps[0].mapRead(CPU1_RAM_ADDR, CPU1_VRAM_ADDR - 1, cpu_ram);
+  maps[0].mapWrite(CPU1_RAM_ADDR, CPU1_VRAM_ADDR - 1, cpu_ram);
+  maps[0].mapRead(CPU1_VRAM_ADDR, VRAM_MIRROR - 1, video_ram);
+  maps[0].mapWrite(CPU1_VRAM_ADDR, VRAM_MIRROR - 1, video_ram);
+  maps[0].mapRead(VRAM_MIRROR, VRAM_MIRROR + CPU1_VRAM_SIZE - 1, video_ram);
+  maps[0].mapWrite(VRAM_MIRROR, VRAM_MIRROR + CPU1_VRAM_SIZE - 1, video_ram);
 
   // rule D7: no first unpack after the emulation task started
   scramble_tilemap.data();
@@ -43,28 +50,26 @@ void scramble::init(Input *input, unsigned short *framebuffer, sprite_S *spriteb
   cpu2_ram      = memory + CPU2_RAM_OFFSET;
 }
 
-unsigned char scramble::opZ80(unsigned short Addr) {
-  if (current_cpu == 0 && Addr < 0x4000)
-    return rom_main_ptr[Addr];
-  if (current_cpu == 1 && Addr < 0x1800)
-    return rom_audio_ptr[Addr];
+// What every board of the family maps, replacing what was mapped before:
+// both CPUs' ROM at 0x0000 and the audio CPU's 4 KB RAM at 0x8000. A board
+// adds its main RAM; the 256 bytes of object RAM stay with ioRead / ioWrite.
+void scramble::mapBoard(const unsigned char *mainRom, unsigned short mainRomSize,
+                        const unsigned char *audioRom, unsigned char *audioRam) {
+  static const unsigned short CPU2_RAM_END = CPU2_RAM_ADDR + CPU2_RAM_SIZE - 1;
 
-  return 0x00; // 0x00 - NOP 0xff RST38
+  maps[0].unmap(0x0000, 0xffff);
+  maps[1].unmap(0x0000, 0xffff);
+  maps[0].mapRead(0x0000, mainRomSize - 1, mainRom);
+  maps[1].mapRead(0x0000, CPU2_ROM_SIZE - 1, audioRom);
+  maps[1].mapRead(CPU2_RAM_ADDR, CPU2_RAM_END, audioRam);
+  maps[1].mapWrite(CPU2_RAM_ADDR, CPU2_RAM_END, audioRam);
+  selectCpu(0, maps[0]);
 }
 
-unsigned char scramble::rdZ80(unsigned short Addr) {
+// main CPU: object RAM and I/O; the audio CPU has nothing to read outside its map
+unsigned char scramble::ioRead(unsigned short Addr) {
 
   if(current_cpu == 0) {
-    if (Addr < CPU1_ROM_SIZE)
-      return rom_main_ptr[Addr];
-
-    if (Addr >= CPU1_RAM_ADDR && Addr < CPU1_RAM_ADDR + CPU1_RAM_SIZE)
-      return cpu_ram[Addr - CPU1_RAM_ADDR];
-
-    // 0x4800 with 0x4c00 mirror mask with 0xfbff
-    if ((Addr & 0xfbff) >= CPU1_VRAM_ADDR && (Addr & 0xfbff) < CPU1_VRAM_ADDR + CPU1_VRAM_SIZE)
-      return video_ram[(Addr & 0x03ff)];
-
     //if (Addr >= CPU1_OBJRAM_ADDR && Addr < CPU1_OBJRAM_ADDR + CPU1_OBJRAM_SIZE)
     //  return obj_ram[Addr - CPU1_OBJRAM_ADDR];
 
@@ -131,30 +136,12 @@ unsigned char scramble::rdZ80(unsigned short Addr) {
     }
 
   }
-  else {
-    if (Addr < CPU2_ROM_SIZE)
-      return rom_audio_ptr[Addr];
-
-    if (Addr >= CPU2_RAM_ADDR && Addr < CPU2_RAM_ADDR + CPU2_RAM_SIZE)
-      return cpu2_ram[Addr - CPU2_RAM_ADDR];
-  }
 
   return 0xff;
 }
 
-void scramble::wrZ80(unsigned short Addr, unsigned char Value) {
+void scramble::ioWrite(unsigned short Addr, unsigned char Value) {
   if (current_cpu == 0) {
-    if (Addr >= CPU1_RAM_ADDR && Addr < CPU1_RAM_ADDR + CPU1_RAM_SIZE) {
-      cpu_ram[Addr - CPU1_RAM_ADDR] = Value;
-      return;
-    }
-
-    // 0x4800 with 0x4c00 mirror mask with 0xfbff
-    if ((Addr & 0xfbff) >= CPU1_VRAM_ADDR && (Addr & 0xfbff) < CPU1_VRAM_ADDR + CPU1_VRAM_SIZE) {
-      video_ram[(Addr & 0x03ff)] = Value;
-      return;
-    }
-
     //if (Addr >= CPU1_OBJRAM_ADDR && Addr < CPU1_OBJRAM_ADDR + CPU1_OBJRAM_SIZE) {
     //  obj_ram[Addr - CPU1_OBJRAM_ADDR] = Value;
     //  return;
@@ -237,10 +224,6 @@ void scramble::wrZ80(unsigned short Addr, unsigned char Value) {
     }
   }
   else {
-    if (Addr >= CPU2_RAM_ADDR && Addr < CPU2_RAM_ADDR + CPU2_RAM_SIZE) {
-      cpu2_ram[Addr - CPU2_RAM_ADDR] = Value;
-      return;
-    }
     // this is memory mapped sound filters, not RAM
     if (Addr >= CPU2_FILTER_ADDR && Addr < CPU2_FILTER_ADDR + CPU2_FILTER_SIZE) {
       filterWrite(Addr - CPU2_FILTER_ADDR);
@@ -333,8 +316,8 @@ void scramble::run_frame(void) {
   aylog.beginFrame(INST_PER_FRAME);
   for(int i= 0; i < INST_PER_FRAME; i++) {
     aylog.at(i);
-    current_cpu=0; StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
-    current_cpu=1; StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
+    selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
+    selectCpu(1, maps[1]); StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
 
     // "latch" IRQ: only deliver when sound CPU has interrupts enabled (EI)
     // Same pattern as Frogger — prevents lost IRQs during DI periods
@@ -354,7 +337,7 @@ void scramble::run_frame(void) {
   });
 
   if(irq_enable[0]) {
-    current_cpu = 0;
+    selectCpu(0, maps[0]);
     IntZ80(&cpu[0], INT_NMI);
   }
 }

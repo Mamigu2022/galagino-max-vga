@@ -15,30 +15,17 @@ alibaba::alibaba()
     alibaba_tilemap(alibaba_tilemap_blob) { }
 
 void alibaba::start(void) {
-  rom_ptr = alibaba_rom.data();
-}
+  // alibaba_rom.h holds the ROMs at their CPU addresses (64 KB image)
+  const unsigned char *rom = alibaba_rom.data();
 
-unsigned char alibaba::opZ80(unsigned short Addr) {
-  return rom_ptr[Addr];
-}
-
-unsigned char alibaba::rdZ80(unsigned short Addr) {
-  // NB: NIENTE "Addr &= 0x7fff" qui (a differenza di pacman/crush base): per
-  // quei giochi il bit 15 non e' cablato (intera ROM rispecchiata su
-  // 0x8000-0xffff), ma per Ali Baba il bit 15 e' SIGNIFICATIVO -- distingue
-  // i banchi ROM extra (0x8000/0xa000, vedi sopra) dalla ROM principale.
-  // Mascherarlo farebbe leggere/eseguire i dati sbagliati per quegli indirizzi.
-
-  if(Addr < 0x4000)
-    return rom_ptr[Addr];
-
-  // banchi ROM extra: 0x8000-0x8fff (6l) e 0xa000-0xbfff (6m, mirror(0x1800)
-  // per MAME -> replicato 4 volte in alibaba_rom.h). Letture DATI (non solo
-  // fetch istruzioni via opZ80) devono vedere questi byte, non 0xff.
-  if(Addr >= 0x8000 && Addr <= 0x8fff)
-    return rom_ptr[Addr];
-  if(Addr >= 0xa000 && Addr <= 0xbfff)
-    return rom_ptr[Addr];
+  // NB: il bit 15 qui e' SIGNIFICATIVO (a differenza di pacman/crush base,
+  // dove l'intera ROM e' rispecchiata su 0x8000-0xffff): distingue i banchi
+  // ROM extra dalla ROM principale. Banchi extra: 0x8000-0x8fff (6l) e
+  // 0xa000-0xbfff (6m, mirror(0x1800) per MAME -> replicato 4 volte in
+  // alibaba_rom.h).
+  map.mapRead(0x0000, 0x3fff, rom);
+  map.mapRead(0x8000, 0x8fff, rom + 0x8000);
+  map.mapRead(0xa000, 0xbfff, rom + 0xa000);
 
   // videoram/colorram/spriteram1, identico al layout pacman base.
   // ATTENZIONE: in MAME la RAM ha mirror(0xa000) -- i bit 13 e 15 NON sono
@@ -49,13 +36,21 @@ unsigned char alibaba::rdZ80(unsigned short Addr) {
   // lo maschera mai -> scrive testo/colore a 0xc000-0xc7ff confidando nello
   // specchio hardware. Senza questo mirror quelle scritte si perdono (bug
   // "etichette mai disegnate" del primo bring-up).
-  if((Addr & 0x5000) == 0x4000)
-    return memory[Addr & 0x0fff];
+  static const uint16_t RAM_MIRRORS[] = {0x4000, 0x6000, 0xc000, 0xe000};
+  for (uint16_t base : RAM_MIRRORS) {
+    map.mapRead(base, base + 0x0fff, memory);
+    map.mapWrite(base, base + 0x0fff, memory);
+  }
 
-  // extra RAM 0x9000-0x93ff (mirror 0x0c00 fino a 0x9fff)
-  if((Addr & 0xfc00) == 0x9000)
-    return memory[0x1000 + (Addr & 0x3ff)];
+  // extra RAM
+  map.mapRead(0x9000, 0x93ff, memory + 0x1000);
+  map.mapWrite(0x9000, 0x93ff, memory + 0x1000);
 
+  selectCpu(0, map);
+}
+
+// 0x5000: I/O (ROM and RAM: see the map in start())
+unsigned char alibaba::ioRead(unsigned short Addr) {
   if((Addr & 0xf000) == 0x5000) {
     // non conosciamo il marker esatto di "boot completato" scritto in video
     // RAM da questo gioco (nessuna fonte video MAME disponibile): usiamo la
@@ -96,22 +91,7 @@ unsigned char alibaba::rdZ80(unsigned short Addr) {
   return 0xff;
 }
 
-void alibaba::wrZ80(unsigned short Addr, unsigned char Value) {
-  // NB: niente mascheratura GLOBALE del bit 15 qui (i banchi ROM 0x8000/0xa000
-  // lo usano davvero), ma la RAM SI' che e' specchiata: mirror(0xa000) come in
-  // MAME (bit 13/15 ignorati), vedi commento in rdZ80 -- indispensabile per la
-  // routine di stampa messaggi che scrive HIGH SCORE/CREDIT/LEVEL passando
-  // dagli specchi 0xc000-0xc7ff (bit 15 = flag stride nella tabella stringhe).
-  if((Addr & 0x5000) == 0x4000) {
-    memory[Addr & 0x0fff] = Value;
-    return;
-  }
-
-  if((Addr & 0xfc00) == 0x9000) {
-    memory[0x1000 + (Addr & 0x3ff)] = Value;
-    return;
-  }
-
+void alibaba::ioWrite(unsigned short Addr, unsigned char Value) {
   if((Addr & 0xf000) == 0x5000) {
     // latch1 @0x5000-0x5007: solo bit4/5 (LED) e 6/7 (coin lockout/counter),
     // tutti cosmetici, ignorati (0x5000 stesso e' il watchdog, idem ignorato)

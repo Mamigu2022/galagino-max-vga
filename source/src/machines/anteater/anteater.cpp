@@ -22,35 +22,24 @@ void anteater::reset() {
 }
 
 void anteater::start(void) {
-  rom_cpu1_ptr = anteater_rom_cpu1.data();
-  rom_cpu2_ptr = anteater_rom_cpu2.data();
+  // 16 KB main ROM, main RAM and tile RAM (contiguous in `memory`), 4 KB
+  // audio ROM, the audio CPU's RAM at 0x8000
+  maps[0].mapRead(0x0000, 0x3fff, anteater_rom_cpu1.data());
+  maps[0].mapRead(0x8000, 0x8bff, memory);
+  maps[0].mapWrite(0x8000, 0x8bff, memory);
+  maps[1].mapRead(0x0000, 0x0fff, anteater_rom_cpu2.data());
+  maps[1].mapRead(0x8000, 0x8fff, memory + AUDIO_RAM_OFFSET);
+  maps[1].mapWrite(0x8000, 0x8fff, memory + AUDIO_RAM_OFFSET);
+  selectCpu(0, maps[0]);
 
   // rule D7: no first unpack after the emulation task started
   anteater_tilemap.data();
   anteater_sprites.data();
 }
 
-unsigned char anteater::opZ80(unsigned short Addr) {
-  if (current_cpu == 0)
-    return rom_cpu1_ptr[Addr];
-  else
-    return rom_cpu2_ptr[Addr];
-}
-
-unsigned char anteater::rdZ80(unsigned short Addr) {
+// main CPU: I/O; the audio CPU has nothing to read outside its map
+unsigned char anteater::ioRead(unsigned short Addr) {
   if(current_cpu == 0) {
-    // ROM
-    if(Addr <= 0x3fff)
-      return rom_cpu1_ptr[Addr];
-
-    // 0x8000 - 0x87ff - main RAM
-    if((Addr & 0xf800) == 0x8000) 
-      return memory[Addr - 0x8000];
-    
-    // 0x8800 - 0xbff - tile ram
-    if((Addr >= 0x8800) & (Addr <= 0x8bff))
-      return memory[Addr - 0x8800 + 0x800];
-    
     // 0x9800 - 0x9803 - PPI8255 0 
     if((Addr >= 0x9800) && (Addr <= 0x9803)) {
       unsigned char keymask = input->buttons_get();
@@ -99,32 +88,12 @@ unsigned char anteater::rdZ80(unsigned short Addr) {
     // watchdog
     if(Addr == 0xb000)
       return 0x00;
-  } else {
-    // anteater audio cpu 0x1000
-    if(Addr < 4096)
-      return rom_cpu2_ptr[Addr];
-
-    // konami_sound_map: 0x8000, 0x83ff
-    if((Addr & 0xf000) == 0x8000)
-      return memory[Addr - 0x8000 + 0x0d00];
-  } 
+  }
   return 0xff;
 }
 
-void anteater::wrZ80(unsigned short Addr, unsigned char Value) {
-  if(current_cpu == 0) {    
-    // 0x8000 - 0x87ff - main RAM
-    if((Addr & 0xf800) == 0x8000) {
-      memory[Addr - 0x8000] = Value;
-      return;
-    }
-    
-    // 0x8800 - 0xbff - tile ram
-    if((Addr >= 0x8800) & (Addr <= 0x8bff)) {
-      memory[Addr - 0x8800 + 0x0800] = Value;  // map to 0x0800
-      return;
-    }
-    
+void anteater::ioWrite(unsigned short Addr, unsigned char Value) {
+  if(current_cpu == 0) {
     // sprite ram
     if((Addr >= 0x9000) & (Addr <= 0x90ff)) {
       memory[Addr - 0x9000 + 0x0c00] = Value;   // map to 0x0c00
@@ -161,12 +130,6 @@ void anteater::wrZ80(unsigned short Addr, unsigned char Value) {
     } 
   } 
   else {
-    // anteater audio cpu
-    if((Addr & 0xf000) == 0x8000) {
-      memory[Addr - 0x8000 + 0x0d00] = Value;
-      return;
-    }
-
     //konami_sound_filter
     if((Addr & 0xf000) == 0x9000) {
     }
@@ -222,8 +185,8 @@ unsigned char anteater::inZ80(unsigned short Port) {
 
 void anteater::run_frame(void) {
   for(int i=0;i<INST_PER_FRAME;i++) {
-    current_cpu=0; StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);    
-    current_cpu=1; StepZ80(&cpu[1]); StepZ80(&cpu[1]);
+    selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
+    selectCpu(1, maps[1]); StepZ80(&cpu[1]); StepZ80(&cpu[1]);
     
     if(snd_irq_state) {
       snd_irq_state = 0;
@@ -232,7 +195,7 @@ void anteater::run_frame(void) {
   }
 
   if(irq_enable[0]) {
-    current_cpu = 0;
+    selectCpu(0, maps[0]);
     IntZ80(&cpu[0], INT_NMI);
   }
 }
