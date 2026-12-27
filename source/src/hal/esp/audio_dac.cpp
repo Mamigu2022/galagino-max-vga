@@ -8,6 +8,10 @@
 #include <sdkconfig.h>
 #include <soc/soc_caps.h>
 #include "audio_encode.h"
+#ifdef AUDIO_TAP
+#include <driver/uart.h>
+#include <driver/uart_vfs.h>
+#endif
 
 #if SOC_DAC_SUPPORTED
 #include <driver/dac_continuous.h>
@@ -40,6 +44,28 @@ bool IRAM_ATTR onConvertDone(dac_continuous_handle_t, const dac_event_data_t *ev
   return woken == pdTRUE;
 }
 
+#ifdef AUDIO_TAP
+// Debug: every chunk loaded into the DAC goes out on UART0 as a frame "AuD"
+// + sequence byte + the DAC bytes, at TAP_BAUD (source/tools/audio_tap.py
+// writes a WAV).
+// The driver's TX ring keeps the writes off the video core's time.
+const uint32_t TAP_BAUD = 921600;
+const int TAP_TX_RING = 2048;  // heap: machines need the rest
+uint8_t tapSeq = 0;
+
+void tapInit() {
+  uart_driver_install(UART_NUM_0, 256, TAP_TX_RING, 0, nullptr, 0);
+  uart_vfs_dev_use_driver(UART_NUM_0);
+  uart_set_baudrate(UART_NUM_0, TAP_BAUD);
+}
+
+void tap() {
+  const uint8_t head[4] = {'A', 'u', 'D', tapSeq++};
+  uart_write_bytes(UART_NUM_0, head, sizeof(head));
+  uart_write_bytes(UART_NUM_0, staged, chunkSamples * CHANNELS);
+}
+#endif
+
 // Loads the staged chunk into a DAC buffer. timeoutTicks 0: only if free.
 bool load(TickType_t timeoutTicks) {
   uint8_t *buf;
@@ -48,6 +74,9 @@ bool load(TickType_t timeoutTicks) {
   }
   size_t loaded = 0;
   dac_continuous_write_asynchronously(dac, buf, bufferBytes, staged, chunkSamples * CHANNELS, &loaded);
+#ifdef AUDIO_TAP
+  tap();
+#endif
   return true;
 }
 
@@ -59,17 +88,30 @@ void stage(const int16_t *samples) {
 #endif
 }
 
-// Output sits at 0 after boot. Move it to the idle level slowly: a jump clicks.
-void rampToSilence() {
+const uint8_t IDLE_LEVEL = esp::SILENCE >> 8;
+
+// Every buffer at one level: the DMA replays them while nothing is written.
+void fill(uint8_t level) {
+  for (uint32_t i = 0; i < chunkSamples * CHANNELS; i++) {
+    staged[i] = level;
+  }
+  for (uint32_t i = 0; i < bufferCount; i++) {
+    load(portMAX_DELAY);
+  }
+}
+
+// Moves the output between two levels slowly: a jump clicks.
+void ramp(uint8_t from, uint8_t to) {
   const uint32_t entries = chunkSamples * CHANNELS;
-  const uint32_t steps = RAMP_CHUNKS * entries;
+  const int32_t steps = RAMP_CHUNKS * entries;
+  const int32_t delta = (int32_t)to - from;
   for (uint32_t chunk = 0; chunk < RAMP_CHUNKS; chunk++) {
     for (uint32_t i = 0; i < entries; i++) {
-      staged[i] = (uint8_t)((esp::SILENCE >> 8) * (chunk * entries + i) / steps);
+      staged[i] = (uint8_t)(from + delta * (int32_t)(chunk * entries + i) / steps);
     }
     load(portMAX_DELAY);
   }
-  AudioOut::flushSilence();
+  fill(to);
 }
 
 } // namespace
@@ -85,6 +127,9 @@ void AudioOut::init(const AudioConfig &cfg) {
 #endif
 
   freeBuffers = xQueueCreate(bufferCount, sizeof(uint8_t *));
+#ifdef AUDIO_TAP
+  tapInit();
+#endif
 
   dac_continuous_config_t dc = {};
 #ifdef SND_DIFF
@@ -112,7 +157,8 @@ void AudioOut::init(const AudioConfig &cfg) {
   dac_continuous_enable(dac);
   dac_continuous_start_async_writing(dac);
 
-  rampToSilence();
+  // output sits at 0 after boot
+  ramp(0, IDLE_LEVEL);
 }
 
 bool AudioOut::write(const int16_t *samples) {
@@ -128,14 +174,11 @@ void AudioOut::writeBlocking(const int16_t *samples) {
 
 // Fill all DMA buffers with silence. Without writes (self-test, machine
 // load) the DMA replays them in a loop: old content hums.
-void AudioOut::flushSilence() {
-  for (uint32_t i = 0; i < chunkSamples * CHANNELS; i++) {
-    staged[i] = esp::SILENCE >> 8;
-  }
-  for (uint32_t i = 0; i < bufferCount; i++) {
-    load(portMAX_DELAY);
-  }
-}
+void AudioOut::flushSilence() { fill(IDLE_LEVEL); }
+
+void AudioOut::pause() { ramp(IDLE_LEVEL, 0); }
+
+void AudioOut::resume() { ramp(0, IDLE_LEVEL); }
 
 } // namespace hal
 
