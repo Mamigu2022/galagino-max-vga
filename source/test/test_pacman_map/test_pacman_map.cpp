@@ -302,35 +302,210 @@ static void forcePengo(machineBase *m, int n) {
 }
 #endif
 
-// rendered frames, recorded before the shared blit code
+// MAME pacman_state::draw_sprites: native y = posram[0] - 31, sprites 0-2
+// one more (m_xoffsethack, Pac-Man boards except Pengo). ROT90 over 224
+// lines puts a sprite's left column at 239 - posram[0], sprites 0-2 at 238.
+// Measured against MAME snapshots (pacman, mspacman: sprites 1-2 match only
+// 1 px left of the others). pos: posram's offset in memory.
+static void checkSpriteX(uint16_t pos) {
+  for (int n = 0; n < 8; n++) {
+    for (int k = 0; k < 8; k++) {
+      memory[pos + 2 * k] = 0;  // column 239: off screen
+    }
+    memory[pos + 2 * n] = 100;
+    memory[pos + 2 * n + 1] = 100;
+    machine->prepare_frame();
+    TEST_ASSERT_EQUAL_INT(1, machine->active_sprites);
+    TEST_ASSERT_EQUAL_INT(139 - (n < 3), machine->sprite[0].x);
+  }
+}
+
+static void test_sprite_x(void) {
+  boot<pacman>();
+  checkSpriteX(0x1060);
+#ifdef HAVE_FAMILY
+  boot<alibaba>();
+  checkSpriteX(0x1050);
+#endif
+}
+
+static unsigned short screen[288][224];
+
+// one hardware sprite (3) with code `code` at posram = pos0, pos1 over a
+// blank playfield, all other sprites off screen
+static void renderSprite(uint8_t code, uint8_t pos0, uint8_t pos1) {
+  memset(memory, 0x40, 0x400);  // space tile
+  memset(memory + 0x400, 0, 0x400);
+  for (int k = 0; k < 8; k++) {
+    memory[0x1060 + 2 * k] = 0;  // column 239: off screen
+  }
+  memory[0x0ff0 + 6] = code << 2;
+  memory[0x0ff1 + 6] = 1;
+  memory[0x1060 + 6] = pos0;
+  memory[0x1061 + 6] = pos1;
+  machine->prepare_frame();
+  for (int row = 0; row < 36; row++) {
+    memset(frame_buffer, 0, sizeof(frame_buffer));
+    machine->render_row(row);
+    memcpy(screen[8 * row], frame_buffer, sizeof(frame_buffer));
+  }
+}
+
+// MAME pacman_state::draw_sprites clips the sprites to native x 16-271 =
+// panel lines 16-271 and draws each one again 256 native x further left
+// (sx - 256): a sprite at line 262 shows its rows 10-15 at lines 16-21.
+// MAME draws the pacman tilemap opaque (TILEMAP_DRAW_OPAQUE). lizwiz has
+// colors whose pen 0 is not black (19 and up): blank tiles show it.
+static void test_tile_pen0(void) {
+  boot<lizwiz>();
+  static const int ROW = 10, COLOR = 19;
+  const unsigned short addr = tileaddr[ROW][0];
+  int code = 0;
+  for (; code < 256; code++) {
+    memory[addr] = code;
+    const unsigned short *t = static_cast<lizwiz *>(machine)->tileRom(addr);
+    bool blank = true;
+    for (int i = 0; i < 8; i++) {
+      blank = blank && t[i] == 0;
+    }
+    if (blank) {
+      break;
+    }
+  }
+  TEST_ASSERT_LESS_THAN_INT(256, code);
+
+  for (int col = 0; col < 28; col++) {
+    memory[tileaddr[ROW][col]] = code;
+    memory[0x400 + tileaddr[ROW][col]] = COLOR;
+  }
+  const unsigned short pen0 = static_cast<lizwiz *>(machine)->colorRom(COLOR)[0];
+  TEST_ASSERT_NOT_EQUAL(0, pen0);
+  memset(frame_buffer, 0, sizeof(frame_buffer));
+  machine->render_row(ROW);
+  for (int i = 0; i < 224 * 8; i++) {
+    TEST_ASSERT_EQUAL_HEX16(pen0, frame_buffer[i]);
+  }
+}
+
+// pengo sprites as MAME draws them: slot 1 under slot 0 at the same place,
+// colors `under` and `over` (color table bank 1: colors 32-63), code `code`;
+// over NO_SPRITE: slot 0 off screen
+static const uint8_t NO_SPRITE = 0xff;
+static void renderPengo(uint8_t code, uint8_t under, uint8_t over) {
+  pengo *p = static_cast<pengo *>(machine);
+  p->colortable_bank = 1;
+  memset(memory, 0, 0x800);
+  memset(p->sprite_coords, 0, sizeof(p->sprite_coords));  // column 239: off screen
+  for (int slot = over == NO_SPRITE ? 1 : 0; slot < 2; slot++) {
+    memory[SPRITERAM_BASE + 2 * slot] = code << 2;
+    memory[SPRITERAM_BASE + 2 * slot + 1] = slot ? under : over;
+    p->sprite_coords[2 * slot] = 120;
+    p->sprite_coords[2 * slot + 1] = 150;
+  }
+  machine->prepare_frame();
+  for (int row = 0; row < 36; row++) {
+    memset(frame_buffer, 0, sizeof(frame_buffer));
+    machine->render_row(row);
+    memcpy(screen[8 * row], frame_buffer, sizeof(frame_buffer));
+  }
+}
+
+// MAME transmask: a pengo sprite pen is transparent where its color table
+// entry is 0 (black), not only pen 0. Color 54 has pens 0 and 2 black,
+// color 51 only pen 0. Black pens of the top sprite must not cover the
+// one below.
+static void test_pengo_sprite_black(void) {
+  boot<pengo>();
+  static unsigned short below[288][224];
+  int covered = 0, shown = 0;
+  for (int code = 0; code < 64; code++) {
+    renderPengo(code, 51 & 0x1f, NO_SPRITE);
+    memcpy(below, screen, sizeof(below));
+    renderPengo(code, 51 & 0x1f, 54 & 0x1f);
+    for (int y = 0; y < 288; y++) {
+      for (int x = 0; x < 224; x++) {
+        covered += screen[y][x] == 0 && below[y][x] != 0;
+        shown += screen[y][x] != below[y][x];
+      }
+    }
+  }
+  TEST_ASSERT_GREATER_THAN_INT(0, shown);
+  TEST_ASSERT_EQUAL_INT(0, covered);
+}
+
+static void test_sprite_wrap(void) {
+  boot<pacman>();
+  static unsigned short base[288][224], whole[288][224];
+  renderSprite(0, 0, 100);  // column 239: off screen
+  memcpy(base, screen, sizeof(base));
+  // the first code with pixels in rows 0-9 and in rows 10-15
+  int code = 0;
+  for (; code < 64; code++) {
+    renderSprite(code, 100, 172);  // line 100
+    bool top = false, bottom = false;
+    for (int r = 0; r < 16; r++) {
+      for (int x = 0; x < 224; x++) {
+        if (screen[100 + r][x] != base[100 + r][x]) {
+          (r < 10 ? top : bottom) = true;
+        }
+      }
+    }
+    if (top && bottom) {
+      break;
+    }
+  }
+  TEST_ASSERT_LESS_THAN_INT(64, code);
+  memcpy(whole, screen, sizeof(whole));
+
+  renderSprite(code, 100, 10);  // line 262
+  for (int y = 0; y < 288; y++) {
+    int r = -1;  // sprite row shown on line y
+    if (y >= 262 && y < 272) {
+      r = y - 262;
+    } else if (y >= 16 && y < 22) {
+      r = y - 6;
+    }
+    for (int x = 0; x < 224; x++) {
+      const bool drawn = screen[y][x] != base[y][x];
+      const bool expect = r >= 0 && whole[100 + r][x] != base[100 + r][x];
+      char msg[32];
+      snprintf(msg, sizeof(msg), "line %d x %d", y, x);
+      TEST_ASSERT_EQUAL_MESSAGE(expect, drawn, msg);
+    }
+  }
+}
+
+// rendered frames, recorded before the shared blit code, re-recorded
+// (except pengo) with the sprites 0-2 x fix, lizwiz again with the
+// sprite clip and wraparound
 static void test_frames(void) {
   boot<pacman>();
-  checkFrames("pacman", machine, frame_buffer, keys, 0xa0bf17c7);
+  checkFrames("pacman", machine, frame_buffer, keys, 0x8ef66093);
 #ifdef HAVE_FAMILY
   boot<mspacman>();
   // the speed-up set mspacmbe plays differently: only mspacmab recorded
   if (activeMap()->readPage(SPEED_BYTE)[Z80Map::offset(SPEED_BYTE)] == NORMAL_SPEED) {
-    checkFrames("mspacman", machine, frame_buffer, keys, 0xd59a18df);
+    checkFrames("mspacman", machine, frame_buffer, keys, 0x01ccb380);
   }
   boot<theglob>();
-  checkFrames("theglob", machine, frame_buffer, keys, 0x4ab10bfe);
+  checkFrames("theglob", machine, frame_buffer, keys, 0x1057b696);
   // pengo: 0x6f298206 before the MAME sprite fixes; forced 0x96c12365 on
   // the old render code and after the blit conversion (see the commit of
   // this run's color bit 5 and wraparound forcing for each fix's hash)
   boot<pengo>();
-  checkFrames("pengo", machine, frame_buffer, keys, 0x8769b0a0);
+  checkFrames("pengo", machine, frame_buffer, keys, 0xa9ba1d5c);
   boot<pengo>();
-  checkFrames("pengo forced", machine, frame_buffer, keys, 0x5ea0626f, forcePengo);
+  checkFrames("pengo forced", machine, frame_buffer, keys, 0xa6d03fcf, forcePengo);
   boot<alibaba>();
-  checkFrames("alibaba", machine, frame_buffer, keys, 0xd9774c15);
+  checkFrames("alibaba", machine, frame_buffer, keys, 0xc365abe8);
   boot<crush>();
-  checkFrames("crush", machine, frame_buffer, keys, 0x3cfe5b55);
+  checkFrames("crush", machine, frame_buffer, keys, 0xd33f9ee9);
   boot<eyes>();
-  checkFrames("eyes", machine, frame_buffer, keys, 0x0972f9af);
+  checkFrames("eyes", machine, frame_buffer, keys, 0x1fdcfe9f);
   boot<lizwiz>();
-  checkFrames("lizwiz", machine, frame_buffer, keys, 0x83d59daa);
+  checkFrames("lizwiz", machine, frame_buffer, keys, 0x138d9d99);
   boot<mrtnt>();
-  checkFrames("mrtnt", machine, frame_buffer, keys, 0x0c40fa7b);
+  checkFrames("mrtnt", machine, frame_buffer, keys, 0xe7c07698);
 #endif
 }
 
@@ -375,6 +550,10 @@ int main(int, char **) {
   RUN_TEST(test_mrtnt);
 #endif
   RUN_TEST(test_frames);
+  RUN_TEST(test_sprite_x);
+  RUN_TEST(test_sprite_wrap);
+  RUN_TEST(test_tile_pen0);
+  RUN_TEST(test_pengo_sprite_black);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

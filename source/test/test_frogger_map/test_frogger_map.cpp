@@ -177,9 +177,36 @@ static void test_sound_ram_mirror(void) {
 // rendered frames, recorded before the cells
 static void test_frames(void) {
   boot<frogger>();
-  checkFrames("frogger", machine, frame_buffer, keys, 0xa298cc54);
+  checkFrames("frogger", machine, frame_buffer, keys, 0x6b332896);
   boot<anteater>();
-  checkFrames("anteater", machine, frame_buffer, keys, 0x8c0ebf39);
+  checkFrames("anteater", machine, frame_buffer, keys, 0x84fcefed);
+}
+
+// MAME galaxian_state::sprites_draw (see test_galaxian_map): frogger swaps
+// the nibbles of byte 0 first (m_frogger_adjust), anteater does not. One
+// sprite at 0x0c40: column (byte 0) - 16, sprites 0-2 one less, line
+// byte 3 + 17, flipx = byte 1 bit 6, flipy = bit 7. Measured against MAME
+// snapshots (frogger, anteater).
+template <class M> static void checkSpritePos(uint8_t column100) {
+  boot<M>();
+  for (int n = 0; n < 8; n++) {
+    for (int flip = 0; flip < 4; flip++) {
+      memset(memory + 0xc40, 0, 32);
+      memory[0xc40 + 4 * n] = 100;
+      memory[0xc40 + 4 * n + 1] = (flip << 6) | 5;
+      memory[0xc40 + 4 * n + 3] = 100;
+      machine->prepare_frame();
+      TEST_ASSERT_EQUAL_INT(1, machine->active_sprites);
+      TEST_ASSERT_EQUAL_INT(column100 - (n < 3), machine->sprite[0].x);
+      TEST_ASSERT_EQUAL_INT(117, machine->sprite[0].y);
+      TEST_ASSERT_EQUAL_INT(flip, machine->sprite[0].flags);
+    }
+  }
+}
+
+static void test_sprite_pos(void) {
+  checkSpritePos<frogger>(0x46 - 16);  // 100 = 0x64, nibbles swapped
+  checkSpritePos<anteater>(100 - 16);
 }
 
 #include "../audio_trace.h"
@@ -233,6 +260,39 @@ static void test_audio_in_range(void) {
 #include "../led_trace.h"
 
 // LED colors per frame and menu colors, recorded before the LED helpers
+// Pixels of value `color` in each strip from `first` to `last`
+static int countColor(short first, short last, unsigned short color) {
+  int n = 0;
+  for (short row = first; row <= last; row++) {
+    memset(frame_buffer, 0, sizeof(frame_buffer));
+    machine->render_row(row);
+    for (int i = 0; i < 224 * 8; i++) {
+      n += frame_buffer[i] == color;
+    }
+  }
+  return n;
+}
+
+// MAME frogger_draw_background: river (0, 0, 0x47) for native x < 128,
+// panel lines 16-143. anteater_draw_background: sky (0, 0, 0x56) for
+// native x < 56, panel lines 16-71, when the background is on.
+static void test_background_as_mame(void) {
+  static const unsigned short RIVER = 0x0800;  // byte-swapped RGB565
+  static const unsigned short SKY = 0x0a00;
+  boot<frogger>();
+  machine->prepare_frame();
+  TEST_ASSERT_TRUE(countColor(2, 17, RIVER) > 224 * 8);
+  TEST_ASSERT_EQUAL(0, countColor(2, 17, 0x0808));
+  TEST_ASSERT_EQUAL(0, countColor(18, 33, RIVER));
+
+  boot<anteater>();
+  static_cast<anteater *>(machine)->showCustomBackground = 1;
+  machine->prepare_frame();
+  TEST_ASSERT_TRUE(countColor(2, 8, SKY) > 224 * 8);
+  TEST_ASSERT_EQUAL(0, countColor(2, 33, 0x0808));
+  TEST_ASSERT_EQUAL(0, countColor(9, 33, SKY));
+}
+
 static void test_leds(void) {
   boot<frogger>();
   checkLeds("frogger", machine, keys, frogger::MENU_LEDS, 0xb0624e5d, 0xb131c26d);
@@ -249,6 +309,8 @@ int main(int, char **) {
   RUN_TEST(test_anteater);
   RUN_TEST(test_sound_ram_mirror);
   RUN_TEST(test_frames);
+  RUN_TEST(test_sprite_pos);
+  RUN_TEST(test_background_as_mame);
   RUN_TEST(test_audio);
   RUN_TEST(test_filters);
   RUN_TEST(test_audio_in_range);

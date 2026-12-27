@@ -9,11 +9,14 @@
 static const int16_t GALAXIAN_BOARD_STRIP_W = 224;
 static const uint8_t TILE_COLS = 28;
 static const uint8_t SPRITE_SIZE = 16;
+// MAME sprites_draw: the line buffer drops native x < 16 + 1, panel lines < 33
+static const int16_t SPRITE_TOP = 33;
 
 static const unsigned short BULLET_WHITE = 0xffff;
 static const unsigned short BULLET_YELLOW = 0xe0ff;  // byte-swapped RGB565
 static const uint8_t MISSILE = 7;                    // the player's bullet
 static const uint8_t SHELL_LINES = 4;
+static const uint8_t DOT_LINES = 2;
 
 const uint8_t galaxianBoard::COLOR_DIRECT[8] = {0, 1, 2, 3, 4, 5, 6, 7};
 
@@ -33,9 +36,11 @@ void galaxianBoard::scanSprites(const uint8_t *ram) {
     spr.flags = (base[1] >> 6) & 3;
     spr.color = base[2] & 7;
 
-    // 90° rotation: MAME landscape sy = 240 - base[0], portrait x = base[0] - 16
-    spr.x = base[0] - 16;
-    spr.y = base[3] + 16;
+    // MAME sprites_draw, ROT90 over the visible lines 16-239: sy = 240 -
+    // base[0] (sprites 0-2 one line earlier) is column base[0] - 16, sx =
+    // base[3] + 1 is line base[3] + 17
+    spr.x = base[0] - 16 - (idx < 3);
+    spr.y = base[3] + 17;
 
     if (base[3] && (spr.y > -16) && (spr.y < 288) && (spr.x > -16) && (spr.x < 224)) {
       sprite[active_sprites++] = spr;
@@ -44,17 +49,26 @@ void galaxianBoard::scanSprites(const uint8_t *ram) {
 }
 
 void galaxianBoard::scanBullets(const uint8_t *ram, int16_t yBase) {
-  // MAME: base[1] = scanline complement, base[3] = x; 90° rotation: the
-  // scanline is the panel column (same direction as the tile scroll)
+  // MAME bullets_draw: bullet b is on scanline 255 - base[1] (bullets 0-2
+  // one later), 90° rotation: the scanline is the panel column (same
+  // direction as the tile scroll); base[3] is the line. A scanline shows one
+  // shell (the last match) and the missile.
   bullet_active = 0;
   for (uint8_t b = 0; b < BULLETS; b++) {
     const uint8_t *base = ram + 4 * b;
-    bullet_x[b] = base[1] - 16;
+    bullet_x[b] = base[1] - 16 - (b < 3);
     bullet_y[b] = yBase - base[3];
-    if (base[1] && base[3] && bullet_x[b] >= 0 && bullet_x[b] < 224 && bullet_y[b] > -4 &&
-        bullet_y[b] < 288) {
-      bullet_active |= 1 << b;
+    if (bullet_x[b] < 0 || bullet_x[b] >= 224) {
+      continue;
     }
+    if (b != MISSILE) {
+      for (uint8_t s = 0; s < b; s++) {
+        if (bullet_x[s] == bullet_x[b]) {
+          bullet_active &= ~(1 << s);
+        }
+      }
+    }
+    bullet_active |= 1 << b;
   }
 }
 
@@ -96,16 +110,31 @@ void galaxianBoard::drawTiles(short row) {
 
 void galaxianBoard::drawSprites(short row) {
   const blit::Strip strip = rowStrip(row);
+  const int16_t bottom = strip.top + blit::LINES;
+  const int16_t top = strip.top > SPRITE_TOP ? strip.top : SPRITE_TOP;
+  if (top >= bottom) {
+    return;
+  }
 
   for (uint8_t s = 0; s < active_sprites; s++) {
     const sprite_S &spr = sprite[s];
-    if (spr.y >= strip.top + blit::LINES || spr.y + SPRITE_SIZE <= strip.top) {
+    if (spr.y >= bottom || spr.y + SPRITE_SIZE <= top) {
       continue;
     }
 
     const blit::Cells<uint16_t> cells = {(const uint16_t *)board.sprites[spr.code], SPRITE_SIZE,
                                          SPRITE_SIZE};
-    blit::draw(strip, cells, spr.x, spr.y, spr.flags & 3, board.colors[spr.color], blit::SKIP_PEN0);
+    const unsigned short *colors = board.colors[spr.color];
+    if (top == strip.top) {
+      blit::draw(strip, cells, spr.x, spr.y, spr.flags & 3, colors, blit::SKIP_PEN0);
+      continue;
+    }
+
+    // the strip with the clip line: only the sprite rows from it on
+    const int16_t from = spr.y > top ? spr.y : top;
+    const int16_t to = spr.y + SPRITE_SIZE < bottom ? spr.y + SPRITE_SIZE : bottom;
+    blit::rows(strip, cells, spr.x, from - strip.top, from - spr.y, to - from, spr.flags & 3,
+               colors, blit::SKIP_PEN0);
   }
 }
 
@@ -116,7 +145,7 @@ void galaxianBoard::drawBullets(short row, BulletStyle style) {
 
   const blit::Strip strip = rowStrip(row);
   const int16_t width = strip.width;
-  const uint8_t lines = style == SHELLS ? SHELL_LINES : 1;
+  const uint8_t lines = style == SHELLS ? SHELL_LINES : DOT_LINES;
 
   for (uint8_t b = 0; b < BULLETS; b++) {
     if (!(bullet_active & (1 << b))) {

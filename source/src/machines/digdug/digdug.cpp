@@ -268,7 +268,7 @@ void digdug::prepare_frame(void) {
       const short sy = ((256 - sprite_base_ptr[0x1380] + 1 - 16 * size) & 0xff) - 32;
       const unsigned char fx = spr.flags & 1, fy = (spr.flags >> 1) & 1;
       for (unsigned char y = 0; y <= size; y++) {
-        const short col = 209 - (sy + 16 * y);
+        const short col = 208 - (sy + 16 * y);
         if ((col <= -16) || (col >= 224)) continue;
         for (unsigned char x = 0; x <= size; x++) {
           for (short row = (sx + 16 * x) & 0xff; row < 272; row += 256) {
@@ -327,14 +327,13 @@ void digdug::render_row(short row) {
     // check if sprite is visible on this row
     if ((sprite[s].y >= 8 * (row + 1)) || ((sprite[s].y + 16) <= 8 * row)) continue;
 
-    const unsigned short *spcolors = digdug_colormap_sprites[sprite[s].color & 63];
-    if (spcolors[0] != 0) continue;  // not a valid colormap entry
+    const unsigned char color = sprite[s].color & 63;
 
     // uint32_t[16] rows of 16 pixels = the same bytes as 2bpp cells
     const blit::Cells<uint16_t> spr = {(const uint16_t *)digdug_sprites[sprite[s].code], 16, 16};
-    // black is transparent
-    blit::draw(strip, spr, sprite[s].x, sprite[s].y, sprite[s].flags & 3, spcolors,
-               blit::opaqueByColor(spcolors, 4));
+    // MAME's transmask: black pens are drawn, PROM entry 0x0f is clear
+    blit::draw(strip, spr, sprite[s].x, sprite[s].y, sprite[s].flags & 3,
+               digdug_colormap_sprites[color], digdug_sprite_opaque[color]);
   }
 }
 

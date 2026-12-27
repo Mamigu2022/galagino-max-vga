@@ -194,13 +194,13 @@ static void test_sound_ram_mirror(void) {
 // rendered frames, recorded before the cells
 static void test_frames(void) {
   boot<scramble>();
-  checkFrames("scramble", machine, frame_buffer, keys, 0xde66759f);
+  checkFrames("scramble", machine, frame_buffer, keys, 0xc373b040);
   boot<supercobra>();
-  checkFrames("supercobra", machine, frame_buffer, keys, 0x42530c04);
+  checkFrames("supercobra", machine, frame_buffer, keys, 0xd365ebe3);
   boot<turtles>();
-  checkFrames("turtles", machine, frame_buffer, keys, 0xeee8ca51);
+  checkFrames("turtles", machine, frame_buffer, keys, 0x6691cab4);
   boot<amidar>();
-  checkFrames("amidar", machine, frame_buffer, keys, 0xdf9310b0);
+  checkFrames("amidar", machine, frame_buffer, keys, 0xc0e896a8);
 }
 
 #include "../audio_trace.h"

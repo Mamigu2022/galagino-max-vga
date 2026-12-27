@@ -69,6 +69,12 @@ struct Probe : supercobra {
   short spriteX() { return sprite[0].x; }
   unsigned char bullets() { return bullet_active; }
   unsigned char tile() { return video.vram[TILE_INDEX]; }
+  void blueBackground(bool on) { background_enable = on; }
+  void showBullets(bool on) {
+    static unsigned char saved;
+    if (bullet_active) saved = bullet_active;
+    bullet_active = on ? saved : 0;
+  }
 };
 
 static Probe *probe;
@@ -121,9 +127,73 @@ static void test_published_writes_rendered(void) {
   probe->prepare_frame();
 
   TEST_ASSERT_EQUAL(1, probe->activeSprites());
-  TEST_ASSERT_EQUAL(SPRITE_X_RAW - 16, probe->spriteX());
+  TEST_ASSERT_EQUAL(SPRITE_X_RAW - 16 - 1, probe->spriteX());  // sprites 0-2 one column left (MAME)
   TEST_ASSERT_NOT_EQUAL(0, probe->bullets());
   TEST_ASSERT_EQUAL(TILE_MARK, probe->tile());
+}
+
+// MAME scramble_draw_bullet: bullet 0 (bullets 0-2 match scanline - 1) two
+// yellow lines from panel line (255 - y) - 6 + 16, in column x - 17
+static void test_bullet_placed_as_mame(void) {
+  static const unsigned short YELLOW = 0xe0ff;
+  static const int16_t COL = BULLET_X_RAW - 17;
+  static const int16_t LINE = 265 - BULLET_Y_RAW;
+  setUp_probe();
+  probe->run_frame();
+  drawObjects();
+  probe->run_frame();
+  probe->prepare_frame();
+
+  // bullet pixels: the rows rendered with and without bullets differ there
+  int found = 0;
+  for (short row = LINE / 8 - 1; row <= LINE / 8 + 1; row++) {
+    unsigned short without[224 * 8];
+    probe->showBullets(false);
+    memset(frame_buffer, 0, sizeof(frame_buffer));
+    probe->render_row(row);
+    memcpy(without, frame_buffer, sizeof(without));
+    probe->showBullets(true);
+    memset(frame_buffer, 0, sizeof(frame_buffer));
+    probe->render_row(row);
+    for (int y = 0; y < 8; y++) {
+      for (int x = 0; x < 224; x++) {
+        if (frame_buffer[y * 224 + x] == without[y * 224 + x]) continue;
+        TEST_ASSERT_EQUAL_HEX16(YELLOW, frame_buffer[y * 224 + x]);
+        const int16_t line = 8 * row + y;
+        TEST_ASSERT_EQUAL(COL, x);
+        TEST_ASSERT_TRUE(line == LINE || line == LINE + 1);
+        found++;
+      }
+    }
+  }
+  TEST_ASSERT_EQUAL(2, found);
+}
+
+// MAME scramble_draw_background: blue (0, 0, 0x56) through a 390 ohm resistor
+// where nothing else is drawn
+static void test_blue_background_as_mame(void) {
+  static const unsigned short BLUE = 0x0a00;  // byte-swapped RGB565
+  static const short ROW = 10;
+  setUp_probe();
+  probe->run_frame();
+  probe->prepare_frame();
+
+  unsigned short without[224 * 8];
+  probe->blueBackground(false);
+  memset(frame_buffer, 0, sizeof(frame_buffer));
+  probe->render_row(ROW);
+  memcpy(without, frame_buffer, sizeof(without));
+  probe->blueBackground(true);
+  memset(frame_buffer, 0, sizeof(frame_buffer));
+  probe->render_row(ROW);
+
+  int blue = 0;
+  for (int i = 0; i < 224 * 8; i++) {
+    if (without[i]) continue;
+    TEST_ASSERT_EQUAL_HEX16(BLUE, frame_buffer[i]);
+    blue++;
+  }
+  TEST_ASSERT_TRUE(blue > 0);
 }
 #endif
 
@@ -133,6 +203,8 @@ int main(void) {
   Arena::init();
   RUN_TEST(test_live_writes_not_rendered);
   RUN_TEST(test_published_writes_rendered);
+  RUN_TEST(test_bullet_placed_as_mame);
+  RUN_TEST(test_blue_background_as_mame);
 #endif
   return UNITY_END();
 }

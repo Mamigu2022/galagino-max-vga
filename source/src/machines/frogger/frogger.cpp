@@ -194,12 +194,14 @@ void frogger::prepare_frame(void) {
 
     if(sprite_base_ptr[3]) {
       spr.x = sprite_base_ptr[0];
-      spr.x = (((spr.x << 4) & 0xf0) | ((spr.x >> 4) & 0x0f)) - 16;
-      spr.y = sprite_base_ptr[3] + 16;
+      // byte 0 nibbles swapped (MAME m_frogger_adjust), then as
+      // galaxianBoard::scanSprites
+      spr.x = (((spr.x << 4) & 0xf0) | ((spr.x >> 4) & 0x0f)) - 16 - (idx < 3);
+      spr.y = sprite_base_ptr[3] + 17;
       spr.color = sprite_base_ptr[2] & 7;
       spr.color = ((spr.color >> 1) & 0x03) | ((spr.color << 2) & 0x04);
       spr.code = sprite_base_ptr[1] & 0x3f;
-      spr.flags =  ((sprite_base_ptr[1] & 0x80)?1:0) | ((sprite_base_ptr[1] & 0x80)?2:0);
+      spr.flags = (sprite_base_ptr[1] >> 6) & 3;
 
       if((spr.y > -16) && (spr.y < 288) && (spr.x > -16) && (spr.x < 224))
       	sprite[active_sprites++] = spr;
@@ -208,10 +210,12 @@ void frogger::prepare_frame(void) {
 }
 
 void frogger::render_row(short row) {
-  // the upper screen half of frogger has a blue background
-  // using 8 in fact adds a tiny fraction of red as well. But that does not hurt
-   if (row >=2 && row <= 17)
-    memset(frame_buffer, 8, 2 * 224 * 8);
+  // MAME frogger_draw_background: river (0, 0, 0x47) for native x < 128,
+  // panel lines 16-143
+  if (row >= 2 && row <= 17) {
+    static const unsigned short RIVER = 0x0800;  // byte-swapped RGB565
+    for (int i = 0; i < 224 * 8; i++) frame_buffer[i] = RIVER;
+  }
 
   // don't render lines 0, 1, 34 and 35
   if(row <= 1 || row >= 34) return;

@@ -163,7 +163,61 @@ static void test_galaxian(void) {
 // rendered frames, recorded before the cells
 static void test_frames(void) {
   boot<galaxian>(nullptr);
-  checkFrames("galaxian", machine, frame_buffer, keys, 0x84522956);
+  checkFrames("galaxian", machine, frame_buffer, keys, 0xb826149e);
+}
+
+// MAME galaxian_state::sprites_draw: sy = 240 - (byte 0 - (sprite < 3)),
+// sx = byte 3 + 1, flipx = byte 1 bit 6, flipy = bit 7; ROT90 over the
+// visible lines 16-239: column = byte 0 - 16, sprites 0-2 one less, line =
+// byte 3 + 17. Measured against MAME snapshots (galaxian, scramble, frogger).
+static void test_sprite_pos(void) {
+  boot<galaxian>(nullptr);
+  galaxianBoard *board = static_cast<galaxian *>(machine);
+  for (int n = 0; n < 8; n++) {
+    for (int flip = 0; flip < 4; flip++) {
+      uint8_t ram[32] = {0};
+      ram[4 * n] = 100;
+      ram[4 * n + 1] = (flip << 6) | 5;
+      ram[4 * n + 2] = 3;
+      ram[4 * n + 3] = 100;
+      board->scanSprites(ram);
+      TEST_ASSERT_EQUAL_INT(1, machine->active_sprites);
+      TEST_ASSERT_EQUAL_INT(84 - (n < 3), machine->sprite[0].x);
+      TEST_ASSERT_EQUAL_INT(117, machine->sprite[0].y);
+      TEST_ASSERT_EQUAL_INT(flip, machine->sprite[0].flags);
+    }
+  }
+}
+
+// MAME sprites_draw: the line buffer drops the first 16 + 1 pixels (native
+// x < 17), panel lines < 33. We drew sprites from line 16 on (mooncrst:
+// an alien over the score). Every code at line 24: strip 3 empty, strip 4
+// line 32 empty, lines 33-39 drawn for some code.
+static void test_sprite_clip(void) {
+  boot<galaxian>(nullptr);
+  galaxianBoard *board = static_cast<galaxian *>(machine);
+  bool drawn = false;
+  for (int code = 0; code < 64; code++) {
+    machine->active_sprites = 1;
+    machine->sprite[0] = sprite_S();
+    machine->sprite[0].code = code;
+    machine->sprite[0].color = 3;
+    machine->sprite[0].x = 100;
+    machine->sprite[0].y = 24;
+    for (int row = 3; row <= 4; row++) {
+      memset(frame_buffer, 0, sizeof(frame_buffer));
+      board->drawSprites(row);
+      for (int i = 0; i < 224 * 8; i++) {
+        const bool hidden = row == 3 || i < 224;
+        if (hidden) {
+          TEST_ASSERT_EQUAL_HEX16(0, frame_buffer[i]);
+        } else {
+          drawn |= frame_buffer[i] != 0;
+        }
+      }
+    }
+  }
+  TEST_ASSERT_TRUE(drawn);
 }
 
 #ifdef LED_PIN
@@ -182,6 +236,8 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_galaxian);
   RUN_TEST(test_frames);
+  RUN_TEST(test_sprite_pos);
+  RUN_TEST(test_sprite_clip);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

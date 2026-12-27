@@ -10,6 +10,7 @@ from romconv.core.errors import ConversionError
 from romconv.games import (alibaba, arkanoid, asteroids, atetris, berzerk, bnj, btime, bublbobl, bwidow, bzone,
                            cavenger, cbdash, ccastles, centipede, circusc, elevator, fantasy, game_1943, gberet,
                            gorf, gravitar, gyruss)
+from romconv.games import galaxian
 from romconv.games.bublbobl import sound_map
 from romconv.gfx import gfxutil
 from romconv.gfx.cells import cell_words
@@ -80,6 +81,12 @@ def test_prom_rgb_332_weights():
     assert prom_rgb_332(0x04)[0] == 0x97 and prom_rgb_332(0x40)[2] == 0x47
 
 
+def test_gyruss_palette_as_mame():
+    # MAME gyruss palette: 1k/470/220 and 470/220 ohm, both with a 470 ohm pulldown
+    assert gyruss._prom_rgb(0x07) == (255, 0, 0) and gyruss._prom_rgb(0x38) == (0, 255, 0)
+    assert gyruss._prom_rgb(0x40) == (0, 0, 79) and gyruss._prom_rgb(0xc0) == (0, 0, 247)
+
+
 def test_gyruss_gfx_decoders():
     # native x -> panel row, native y -> panel pixel; cells decode back to the pens
     data = bytearray(0x2000)
@@ -131,6 +138,21 @@ def test_alibaba_rect_rotation():
     assert alibaba._rotate_cw_rect([[1, 2, 3], [4, 5, 6]]) == [[4, 1], [5, 2], [6, 3]]
 
 
+def test_alibaba_palette_has_pacman_blue_weights():
+    # MAME pacman_palette: blue 470/220 ohm alone, 0x51 + 0xae
+    assert alibaba._palette(bytes([0x40, 0x80, 0xc0])) == [
+        rgb565_swapped(0, 0, 0x51), rgb565_swapped(0, 0, 0xae), rgb565_swapped(0, 0, 0xff)]
+
+
+def test_mooncresta_pen_bit0_is_mames_second_gfx_half():
+    # MAME gfx1: mcs_b, mcs_d, then mcs_a, mcs_c; the layout lists the first
+    # half first, as the high pen bit
+    roms = {name: bytes(0x800) for name in ("mcs_a", "mcs_b", "mcs_c", "mcs_d")}
+    roms["mcs_a"] = b"\xff" * 0x800
+    plane0, plane1 = galaxian._mooncresta_planes(roms.__getitem__)
+    assert set(plane0[:0x800]) == {0xff} and not any(plane1)
+
+
 def test_arkanoid_cells_are_rotated_pixel0_low():
     tile = [[0] * 8 for _ in range(8)]
     tile[0][0] = 5
@@ -158,7 +180,8 @@ def test_circusc_decode_packed_high_nibble_first():
 
 def test_gberet_pack_row_and_palette():
     assert gfxutil.step(2, 3, 3) == [2, 5, 8]
-    assert gberet._palette([0xff])[0] == rgb565_swapped(0xff, 0xff, 0xde)
+    # MAME gberet palette: 1k/470/220 and 470/220 ohm, no pulldown (blue 81, 174)
+    assert gberet._palette([0xff, 0x80])== [rgb565_swapped(0xff, 0xff, 0xff), rgb565_swapped(0, 0, 174)]
 
 
 def test_bublbobl_flip_dedupe():
@@ -256,3 +279,20 @@ def test_esb_main_pages_follow_mame_regions():
     assert pages["esb_bank2_0_0"][0] == 1 and pages["esb_bank2_1_0"][0] == 0x81    # 102: 0xa000, 0x1c000
     assert pages["esb_bank2_0_2"][0] == 3 and pages["esb_bank2_1_2"][0] == 0x83    # 104: 0xe000, 0x20000
     assert [pages[f"esb_slap_{n}"][0] for n in range(4)] == [4, 0x84, 5, 0x85]     # 105, 106 halves
+
+
+def test_digdug_sprite_opaque_is_mames():
+    # MAME transpen_mask(color, 0x1f): pens with PROM entry 0x0f are clear
+    from romconv.games import digdug
+
+    assert digdug._opaque_masks(bytes([0x0f, 0x00, 0x06, 0x05] + [0x0f, 0x01, 0x0f, 0x05] + [0] * 248))[:3] == [
+        0b1110, 0b1010, 0b1111]
+
+
+def test_bagman_sprites_skip_the_frogger_swap():
+    # bagman (Moon Cresta hardware) has no frogger D0/D1 wiring
+    from romconv.gfx import sprites
+
+    planes = [bytes([0x01] * 32), bytes(32)]
+    assert sprites._galaxian_sprites(planes, 1) == [sprites.parse_sprite_galaxian(*planes)]
+    assert sprites._galaxian_sprites(planes, 1) != [sprites._parse_sprite_frogger(*planes)]

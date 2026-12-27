@@ -25,24 +25,8 @@ def rgb565_swapped_scaled(r: int, g: int, b: int) -> int:
 
 
 def rgb565_swapped_4bit(r: int, g: int, b: int) -> int:
-    """From 4 bit PROM channels (separate red, green and blue PROMs)."""
-    return swap_bytes(((r << 1) << 11) + ((g << 2) << 5) + (b << 1))
-
-
-def rgb565_swapped_packed(c: int) -> int:
-    """From one bbgggrrr byte (Galaga, Pac-Man, Frogger)."""
-    b = 31 * ((c >> 6) & 0x3) // 3
-    g = 63 * ((c >> 3) & 0x7) // 7
-    r = 31 * ((c >> 0) & 0x7) // 7
-    return swap_bytes((r << 11) + (g << 5) + b)
-
-
-def rgb565_swapped_dkong(c: int) -> int:
-    """From one inverted rrrgggbb byte (Donkey Kong)."""
-    r = 31 - 31 * ((c >> 5) & 0x7) // 7
-    g = 63 - 63 * ((c >> 2) & 0x7) // 7
-    b = 31 - 31 * ((c >> 0) & 0x3) // 3
-    return swap_bytes((r << 11) + (g << 5) + b)
+    """From 4 bit PROM channels (separate red, green and blue PROMs), MAME RGB_444_PROMS."""
+    return rgb565_swapped(prom_level_4bit(r), prom_level_4bit(g), prom_level_4bit(b))
 
 
 def prom_level_4bit(v: int) -> int:
@@ -61,7 +45,7 @@ def prom_rgb_332(v: int) -> tuple[int, int, int]:
 
 def prom_rgb_332_resnet(v: int) -> tuple[int, int, int]:
     """0..255 r, g, b of one color PROM byte like prom_rgb_332, with MAME's computed resistor weights
-    (1k/470/220 ohm: 33, 71, 151; 470/220 ohm: 81, 174; Pooyan, Zaxxon)."""
+    (1k/470/220 ohm: 33, 71, 151; 470/220 ohm: 81, 174; Pooyan, Zaxxon, Pac-Man, Galaga, Mappy)."""
     r = 33 * (v & 1) + 71 * ((v >> 1) & 1) + 151 * ((v >> 2) & 1)
     g = 33 * ((v >> 3) & 1) + 71 * ((v >> 4) & 1) + 151 * ((v >> 5) & 1)
     b = 81 * ((v >> 6) & 1) + 174 * ((v >> 7) & 1)

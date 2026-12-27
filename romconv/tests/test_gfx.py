@@ -7,7 +7,7 @@ from romconv import registry
 from romconv.core.context import Context
 from romconv.core.paths import Paths, default
 from romconv.emit.lzma import lzma_decompress
-from romconv.gfx import color, logo
+from romconv.gfx import color, logo, sprites
 from romconv.gfx.bits import bit_permute_step, decode_data
 
 ROMCONV = Path(__file__).resolve().parents[1]
@@ -30,16 +30,10 @@ def test_rgb565_be_matches_mrdo():
     assert color.swap_bytes(0xFC00) == 0x00FC
 
 
-def test_rgb565_swapped_packed_matches_namco_hw():
-    assert color.rgb565_swapped_packed(0x5A) == 0x6A43
-
-
-def test_rgb565_swapped_4bit_matches_cmapconv():
-    assert color.rgb565_swapped_4bit(9, 5, 3) == 0x8692
-
-
-def test_rgb565_swapped_dkong_matches_cmapconv():
-    assert color.rgb565_swapped_dkong(0x6D) == 0x9594
+def test_rgb565_swapped_4bit_uses_mame_weights():
+    # MAME RGB_444_PROMS (1942, commando): 0x0e, 0x1f, 0x43, 0x8f per bit, then cut to RGB565
+    assert color.rgb565_swapped_4bit(9, 5, 3) == color.rgb565_swapped(0x8f + 0x0e, 0x43 + 0x0e, 0x1f + 0x0e)
+    assert color.rgb565_swapped_4bit(15, 15, 15) == 0xFFFF
 
 
 # generic converters through real game jobs, against the golden baseline snapshot
@@ -147,3 +141,13 @@ def test_decode_data_swaps_bits_of_each_block():
         swapped = [data[block + bit_permute_step(j, 1, 2)] for j in range(8)]
         want += [bit_permute_step(v, 16, 2) for v in swapped]
     assert decode_data(data) == want
+
+
+def test_anteater_sprite_planes_share_the_pixel_layout():
+    # MAME decodes anteater's planes alike (no frogger D0/D1 swap): one bit
+    # in either plane lights the same pixel
+    bit = 0x01
+    pen2 = sprites._anteater_sprites(bytes([bit]) * 2048 + bytes(2048))[0]
+    pen1 = sprites._anteater_sprites(bytes(2048) + bytes([bit]) * 2048)[0]
+    assert any(2 in row for row in pen2)
+    assert [[p == 2 for p in row] for row in pen2] == [[p == 1 for p in row] for row in pen1]
