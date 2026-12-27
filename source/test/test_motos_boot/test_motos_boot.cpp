@@ -10,8 +10,10 @@
 #define ENABLE_MOTOS
 #include "../../src/emulation/lzma/LzmaDec.c"
 #include "../../src/emulation/arena.cpp"
+#include "../../src/emulation/blit.cpp"
 #include "../../src/cpus/m6809/m6809.c"
 #include "../../src/emulation/namco_wsg.cpp"
+#include "../../src/machines/namcosuperpac/namco_superpac_board.cpp"
 #include "../../src/machines/digdug2/digdug2.cpp"
 #include "../../src/machines/motos/motos.cpp"
 #endif
@@ -22,6 +24,7 @@ void tearDown(void) {}
 #ifdef HAVE_ROM
 static unsigned int keys;
 unsigned int Input::buttons_get(void) { return keys; }
+bool Input::demoSoundsOff(void) { return false; }
 extern "C" void ResetZ80(Z80 *) {}
 
 static Input input;

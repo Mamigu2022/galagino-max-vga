@@ -6,7 +6,7 @@
 static_assert(PHOZON_SUB_RAM_OFF + PHOZON_SUB_RAM_SIZE <= RAMSIZE, "phozon RAM exceeds memory[]");
 
 static const uint16_t SHARED_RAM_END = 0x2000;    // main/sub video + work RAM
-static const uint16_t WSG_REGS = 0x40;            // 15XX registers at shared RAM start
+static const uint16_t VRAM_WATCH_END = 0x07ff;    // main writes here start the game
 static const uint16_t ATTR_OFF = 0x400;           // tile attributes after tile codes
 
 // sprite RAM banks MAME phozon_draw_sprites reads (main CPU addresses)
@@ -30,6 +30,7 @@ static inline bool in_poll_loop(uint16_t pc, uint16_t loop) {
 }
 
 static const short WIDTH = 224;                   // frame_buffer row stride
+static const uint8_t PENS = 4;                    // 2bpp tiles and sprite cells
 static const int16_t SPRITE_X_OFFSET = 69;        // MAME: sx = x - 69
 
 phozon::phozon()
@@ -43,7 +44,9 @@ phozon::phozon()
     rom_sub(phozon_rom_sub.data()),
     tiles(phozon_tilemap.data()),
     sprites(phozon_sprites.data()),
-    n_blocks(0) { }
+    n_blocks(0) {
+  maps = Arena::create<CpuMaps>();
+}
 
 void phozon::reset() {
   machineBase::reset();
@@ -57,23 +60,36 @@ void phozon::reset() {
   io[0].reset();
   io[1].reset();
 
-  m6809_reset(&main_cpu);
-  m6809_reset(&sound_cpu);
-  m6809_reset(&sub_cpu);
-  install_rom_direct();
+  map_cpus();
+  m6809_reset_map(&main_cpu, maps->main.pages());
+  m6809_reset_map(&sound_cpu, maps->sound.pages());
+  m6809_reset_map(&sub_cpu, maps->sub.pages());
 }
 
-// m6809_reset() clears the window: reinstall after every reset
-void phozon::install_rom_direct(void) {
-  main_cpu.rom_direct = rom_main;
-  main_cpu.rom_base = 0x8000;
-  main_cpu.rom_size = 0x8000;
-  sound_cpu.rom_direct = rom_sound;
-  sound_cpu.rom_base = 0xE000;
-  sound_cpu.rom_size = 0x2000;
-  sub_cpu.rom_direct = rom_sub;
-  sub_cpu.rom_base = 0xE000;
-  sub_cpu.rom_size = 0x2000;
+// Plain RAM and ROM of the three CPUs; the handlers keep I/O, the latch
+// and the main CPU's VRAM writes until the game started. The 15XX shared
+// RAM starts with the WSG registers, which renderAudio reads from there.
+void phozon::map_cpus(void) {
+  MemMap &m = maps->main;
+  m.mapRead(0x0000, SHARED_RAM_END - 1, memory);
+  m.mapWrite(VRAM_WATCH_END + 1, SHARED_RAM_END - 1, memory + VRAM_WATCH_END + 1);
+  m.mapRead(0x4000, 0x43ff, memory + PHOZON_SHARED_OFF);
+  m.mapWrite(0x4000, 0x43ff, memory + PHOZON_SHARED_OFF);
+  m.mapRead(0x8000, 0xffff, rom_main);
+
+  MemMap &snd = maps->sound;
+  snd.mapRead(0x0000, 0x03ff, memory + PHOZON_SHARED_OFF);
+  snd.mapWrite(0x0000, 0x03ff, memory + PHOZON_SHARED_OFF);
+  snd.mapRead(0xe000, 0xffff, rom_sound);
+
+  MemMap &sub = maps->sub;
+  sub.mapRead(0x0000, SHARED_RAM_END - 1, memory);
+  sub.mapWrite(0x0000, SHARED_RAM_END - 1, memory);
+  sub.mapRead(0x4000, 0x43ff, memory + PHOZON_SHARED_OFF);
+  sub.mapWrite(0x4000, 0x43ff, memory + PHOZON_SHARED_OFF);
+  sub.mapRead(0xa000, 0xa7ff, memory + PHOZON_SUB_RAM_OFF);
+  sub.mapWrite(0xa000, 0xa7ff, memory + PHOZON_SUB_RAM_OFF);
+  sub.mapRead(0xe000, 0xffff, rom_sub);
 }
 
 // ============================================================================
@@ -114,15 +130,13 @@ void phozon::mainlatch_w(uint16_t addr) {
       break;
     case 5:   // leaving reset restarts the CPU from its vector
       if (v && sound_reset) {
-        m6809_reset(&sound_cpu);
-        install_rom_direct();
+        m6809_reset_map(&sound_cpu, maps->sound.pages());
       }
       sound_reset = !v;
       break;
     case 6:
       if (v && sub_reset) {
-        m6809_reset(&sub_cpu);
-        install_rom_direct();
+        m6809_reset_map(&sub_cpu, maps->sub.pages());
       }
       sub_reset = !v;
       break;
@@ -133,47 +147,25 @@ void phozon::mainlatch_w(uint16_t addr) {
 // Memory map (MAME phozon_cpu1/2/3_map)
 // ============================================================================
 
-// 15XX shared RAM: registers live in soundregs[] for the audio renderer
-uint8_t GAME_IRAM phozon::shared_r(uint16_t off) {
-  off &= 0x03FF;
-  return (off < WSG_REGS) ? soundregs[off] : memory[PHOZON_SHARED_OFF + off];
-}
-
-void GAME_IRAM phozon::shared_w(uint16_t off, uint8_t val) {
-  off &= 0x03FF;
-  if (off < WSG_REGS) {
-    soundregs[off] = val;
-    return;
-  }
-  memory[PHOZON_SHARED_OFF + off] = val;
-}
-
-uint8_t GAME_IRAM phozon::main_r(uint16_t addr) {
-  if (addr < SHARED_RAM_END) {
-    return memory[addr];
-  }
-  if ((addr & 0xFC00) == 0x4000) {
-    return shared_r(addr);
-  }
-  if ((addr & 0xFFE0) == 0x4800) {
+// I/O only: RAM and ROM are in the maps
+unsigned char phozon::m6809_read(m6809_state *s, uint16_t addr) {
+  if (s == &main_cpu && (addr & 0xFFE0) == 0x4800) {
     return io[(addr >> 4) & 1].read(addr);
-  }
-  if (addr >= 0x8000) {
-    return rom_main[addr - 0x8000];
   }
   return 0xFF;
 }
 
-void GAME_IRAM phozon::main_w(uint16_t addr, uint8_t val) {
-  if (addr < SHARED_RAM_END) {
-    memory[addr] = val;
-    if (!game_started && addr < 0x0800 && val != 0) {
-      game_started = 1;
-    }
+void phozon::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
+  if (s != &main_cpu) {
     return;
   }
-  if ((addr & 0xFC00) == 0x4000) {
-    shared_w(addr, val);
+  if (addr <= VRAM_WATCH_END) {
+    memory[addr] = val;
+    // first character in VRAM: boot done, VRAM writes go to the map
+    if (val != 0) {
+      game_started = 1;
+      maps->main.mapWrite(0x0000, VRAM_WATCH_END, memory);
+    }
     return;
   }
   if ((addr & 0xFFE0) == 0x4800) {
@@ -186,69 +178,7 @@ void GAME_IRAM phozon::main_w(uint16_t addr, uint8_t val) {
   // 0x7000 watchdog: ignored
 }
 
-uint8_t GAME_IRAM phozon::sub_r(uint16_t addr) {
-  if (addr < SHARED_RAM_END) {
-    return memory[addr];
-  }
-  if ((addr & 0xFC00) == 0x4000) {
-    return shared_r(addr);
-  }
-  if ((addr & 0xF800) == 0xA000) {
-    return memory[PHOZON_SUB_RAM_OFF + (addr & 0x07FF)];
-  }
-  if (addr >= 0xE000) {
-    return rom_sub[addr - 0xE000];
-  }
-  return 0xFF;
-}
-
-void GAME_IRAM phozon::sub_w(uint16_t addr, uint8_t val) {
-  if (addr < SHARED_RAM_END) {
-    memory[addr] = val;
-    return;
-  }
-  if ((addr & 0xFC00) == 0x4000) {
-    shared_w(addr, val);
-    return;
-  }
-  if ((addr & 0xF800) == 0xA000) {
-    memory[PHOZON_SUB_RAM_OFF + (addr & 0x07FF)] = val;
-  }
-}
-
-unsigned char GAME_IRAM phozon::m6809_read(m6809_state *s, uint16_t addr) {
-  if (s == &main_cpu) {
-    return main_r(addr);
-  }
-  if (s == &sub_cpu) {
-    return sub_r(addr);
-  }
-
-  // sound CPU: 15XX shared RAM + ROM only
-  if (addr < 0x0400) {
-    return shared_r(addr);
-  }
-  if (addr >= 0xE000) {
-    return rom_sound[addr - 0xE000];
-  }
-  return 0xFF;
-}
-
-void GAME_IRAM phozon::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
-  if (s == &main_cpu) {
-    main_w(addr, val);
-    return;
-  }
-  if (s == &sub_cpu) {
-    sub_w(addr, val);
-    return;
-  }
-  if (addr < 0x0400) {
-    shared_w(addr, val);
-  }
-}
-
-unsigned char GAME_IRAM phozon::m6809_read_opcode(m6809_state *s, uint16_t addr) {
+unsigned char phozon::m6809_read_opcode(m6809_state *s, uint16_t addr) {
   return m6809_read(s, addr);
 }
 
@@ -394,55 +324,29 @@ void phozon::prepare_frame(void) {
 
 // tilemap 36x28, no scroll. Pass TILES_ALL is opaque; TILES_PRIO redraws
 // attr bit6 tiles over the sprites with lookup 15 transparent (cmap 0)
-void phozon::blit_tile(short row, uint8_t col, TilePass pass) {
+void phozon::blit_tile(const blit::Strip &strip, short row, uint8_t col, TilePass pass) {
   uint16_t addr = tileaddr[row][col];
   uint8_t attr = memory[ATTR_OFF + addr];
   if (pass == TILES_PRIO && !(attr & 0x40)) {
     return;
   }
 
-  const unsigned short *tile = tiles[memory[addr] + ((attr & 0x80) << 1)];
   const unsigned short *colors = (pass == TILES_PRIO) ? phozon_colormap_tiles_prio[attr & 0x3F]
                                                       : phozon_colormap_tiles[attr & 0x3F];
-
-  unsigned short *ptr = frame_buffer + 8 * col;
-  for (uint8_t r = 0; r < 8; r++, ptr += WIDTH) {
-    unsigned short pix = tile[r];
-    for (uint8_t c = 0; c < 8; c++, pix >>= 2) {
-      unsigned short color = colors[pix & 3];
-      if (color) {
-        ptr[c] = color;
-      }
-    }
-  }
+  const blit::Cells<uint16_t> tile = {tiles[memory[addr] + ((attr & 0x80) << 1)], 8, 8};
+  blit::draw(strip, tile, 8 * col, strip.top, FLIP_NONE, colors, blit::opaqueByColor(colors, PENS));
 }
 
 // one 8x8 cell, clipped to this strip and to the 224 columns
-void phozon::blit_cell(short row, uint16_t code, uint8_t color, short x, short y) {
-  const unsigned short *cell = sprites[code];
+// one pre-flipped 8x8 cell, color 0 transparent
+void phozon::blit_cell(const blit::Strip &strip, uint16_t code, uint8_t color, short x, short y) {
   const unsigned short *colors = phozon_colormap_sprites[color];
-
-  short top = 8 * row;
-  short first = (y < top) ? top : y;
-  short last = (y + 8 > top + 8) ? top + 8 : y + 8;
-  uint8_t c0 = (x < 0) ? -x : 0;
-  uint8_t c1 = (x > WIDTH - 8) ? WIDTH - x : 8;
-
-  // ptr points at the first visible column, never before frame_buffer
-  unsigned short *ptr = frame_buffer + WIDTH * (first - top) + x + c0;
-  for (short line = first; line < last; line++, ptr += WIDTH) {
-    unsigned short pix = cell[line - y] >> (2 * c0);
-    for (uint8_t c = c0; c < c1; c++, pix >>= 2) {
-      unsigned short col = colors[pix & 3];
-      if (col) {
-        ptr[c - c0] = col;
-      }
-    }
-  }
+  const blit::Cells<uint16_t> cell = {sprites[code], 8, 8};
+  blit::draw(strip, cell, x, y, FLIP_NONE, colors, blit::opaqueByColor(colors, PENS));
 }
 
 // blocks in table order, later entries on top (MAME draw order)
-void phozon::render_sprites(short row) {
+void phozon::render_sprites(const blit::Strip &strip, short row) {
   static const uint8_t GFX_OFFS[4][4] = {
     { 0, 1, 4, 5 }, { 2, 3, 6, 7 }, { 8, 9, 12, 13 }, { 10, 11, 14, 15 }
   };
@@ -467,22 +371,23 @@ void phozon::render_sprites(short row) {
           continue;
         }
         uint16_t code = (b->code + GFX_OFFS[cy ^ (b->sizey * b->flipy)][cx ^ (b->sizex * b->flipx)]) & 0x1FF;
-        blit_cell(row, 4 * code + variant, b->color, x, y);
+        blit_cell(strip, 4 * code + variant, b->color, x, y);
       }
     }
   }
 }
 
-void phozon::render_tiles(short row, TilePass pass) {
+void phozon::render_tiles(const blit::Strip &strip, short row, TilePass pass) {
   for (uint8_t col = 0; col < 28; col++) {
-    blit_tile(row, col, pass);
+    blit_tile(strip, row, col, pass);
   }
 }
 
 void phozon::render_row(short row) {
-  render_tiles(row, TILES_ALL);
-  render_sprites(row);
-  render_tiles(row, TILES_PRIO);
+  const blit::Strip strip = {frame_buffer, WIDTH, (int16_t)(8 * row)};
+  render_tiles(strip, row, TILES_ALL);
+  render_sprites(strip, row);
+  render_tiles(strip, row, TILES_PRIO);
 }
 
 #ifdef LED_PIN
@@ -507,7 +412,7 @@ void phozon::gameLeds(CRGB *leds) {
   }
 
   for (uint8_t ch = 0; ch < WSG_VOICES; ch++) {
-    if ((soundregs[ch * 8 + 3] & 0x0F) < LOUD_VOLUME) {
+    if ((memory[PHOZON_SHARED_OFF + ch * 8 + 3] & 0x0F) < LOUD_VOLUME) {
       continue;
     }
     for (uint8_t i = 2; i < 5; i++) {

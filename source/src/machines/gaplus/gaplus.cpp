@@ -4,6 +4,10 @@
 #include "gaplus.h"
 #include "../../emulation/spriteflip.h"
 
+static const uint16_t VRAM_WATCH_END = 0x07ff;  // main writes here start the game
+static const int16_t GAPLUS_WIDTH = 224;        // frame_buffer row
+static const uint8_t TILE_PENS = 4, SPRITE_PENS = 8;  // sprites 3bpp
+
 gaplus::gaplus()
   : gaplus_colormap_sprites(gaplus_colormap_sprites_blob),
     gaplus_rom_main(gaplus_rom_main_blob),
@@ -22,18 +26,16 @@ gaplus::gaplus()
   sprites(gaplus_sprites.data()) {
   // triggered by the emulated CPU: unpack now, not mid-frame
   gaplus_sample_bang.data();
+  maps = Arena::create<CpuMaps>();
 }
 
 void gaplus::reset() {
   machineBase::reset();
 
-  memset(namco15xx_ram, 0, sizeof(namco15xx_ram));
-
   main_irq_mask = sub_irq_mask = sub2_irq_mask = 0;
   subs_reset = 1;     // sreset_w: al power-on sub+sub2 in reset, suono muto
   wsg_enable = 0;
   io_reset = 1;       // freset_w: namcoio in reset al power-on
-  dipmux_sel = 0;
 
   snd_bang.stop();
 
@@ -48,36 +50,36 @@ void gaplus::reset() {
 
   io_chips_reset();
 
-  m6809_reset(&main_cpu);
-  m6809_reset(&sub_cpu);
-  m6809_reset(&sub2_cpu);
-  install_rom_direct();
+  map_cpus();
+  m6809_reset_map(&main_cpu, maps->main.pages());
+  m6809_reset_map(&sub_cpu, maps->sub.pages());
+  m6809_reset_map(&sub2_cpu, maps->sub2.pages());
 }
 
-// fetch istruzioni diretto dalla ROM (in DRAM), senza dispatch virtuale
-// (vedi project_mappy.md). m6809_reset() azzera la finestra: va
-// reinstallata dopo OGNI reset.
-void gaplus::install_rom_direct(void) {
-  main_cpu.rom_direct = rom_main;
-  main_cpu.rom_base = 0xA000;
-  main_cpu.rom_size = 0x6000;
-  sub_cpu.rom_direct = rom_sub;
-  sub_cpu.rom_base = 0xA000;
-  sub_cpu.rom_size = 0x6000;
-  sub2_cpu.rom_direct = rom_sub2;
-  sub2_cpu.rom_base = 0xE000;
-  sub2_cpu.rom_size = 0x2000;
+// Plain RAM and ROM of the three CPUs; the handlers keep I/O, the IRQ and
+// reset controls and the main CPU's VRAM writes until the game started.
+void gaplus::map_cpus(void) {
+  MemMap &m = maps->main;
+  m.mapRead(0x0000, 0x1fff, memory);
+  m.mapWrite(VRAM_WATCH_END + 1, 0x1fff, memory + VRAM_WATCH_END + 1);
+  m.mapRead(0x6000, 0x63ff, memory + GAPLUS_15XX_OFF);
+  m.mapWrite(0x6000, 0x63ff, memory + GAPLUS_15XX_OFF);
+  m.mapRead(0xa000, 0xffff, rom_main);
+
+  MemMap &s = maps->sub;
+  s.mapRead(0x0000, 0x1fff, memory);
+  s.mapWrite(0x0000, 0x1fff, memory);
+  s.mapRead(0xa000, 0xffff, rom_sub);
+
+  MemMap &s2 = maps->sub2;
+  s2.mapRead(0x0000, 0x03ff, memory + GAPLUS_15XX_OFF);
+  s2.mapWrite(0x0000, 0x03ff, memory + GAPLUS_15XX_OFF);
+  s2.mapRead(0xe000, 0xffff, rom_sub2);
 }
 
 void gaplus::io_chips_reset(void) {
-  for (int c = 0; c < 2; c++) {
-    memset(io[c].ram, 0, sizeof(io[c].ram));
-    io[c].lastcoins = io[c].lastbuttons = 0;
-    io[c].credits = 0;
-    io[c].coins[0] = io[c].coins[1] = 0;
-    io[c].coins_per_cred[0] = io[c].coins_per_cred[1] = 1;
-    io[c].creds_per_coin[0] = io[c].creds_per_coin[1] = 1;
-  }
+  io[0].reset();
+  io[1].reset();
   memset(customio3_ram, 0, sizeof(customio3_ram));
 }
 
@@ -103,80 +105,47 @@ unsigned char gaplus::customio3_r(unsigned char offset) {
 // LS259 dati come mappy/circusc): vedi project_gaplus.md per i range esatti.
 // ============================================================================
 
-unsigned char GAME_IRAM gaplus::m6809_read(m6809_state *s, uint16_t addr) {
-  if (s == &sub_cpu) {
-    if (addr < 0x2000) return memory[addr];        // videoram+spriteram condivisa
-    if (addr >= 0xA000) return rom_sub[addr - 0xA000];
+// I/O only: RAM and ROM are in the maps
+unsigned char gaplus::m6809_read(m6809_state *s, uint16_t addr) {
+  if (s != &main_cpu) {
     return 0xFF;
   }
-
-  if (s == &sub2_cpu) {
-    if ((addr & 0xFC00) == 0x0000) {                // namco_15xx amap
-      uint16_t o = addr & 0x03FF;
-      return (o < 0x40) ? soundregs[o] : namco15xx_ram[o - 0x40];
-    }
-    if (addr >= 0xE000) return rom_sub2[addr - 0xE000];
-    return 0xFF;
-  }
-
-  // main
-  if (addr < 0x2000) return memory[addr];           // videoram+spriteram
-
-  if ((addr & 0xFC00) == 0x6000) {                  // namco_15xx (stessi registri del sub2)
-    uint16_t o = addr & 0x03FF;
-    return (o < 0x40) ? soundregs[o] : namco15xx_ram[o - 0x40];
-  }
-  if ((addr & 0xFFF0) == 0x6800) return 0xF0 | io[0].ram[addr & 0x0F];   // 56XX input
-  if ((addr & 0xFFF0) == 0x6810) return 0xF0 | io[1].ram[addr & 0x0F];  // 58XX dip
+  if ((addr & 0xFFF0) == 0x6800) return io[0].read(addr);   // 56XX input
+  if ((addr & 0xFFF0) == 0x6810) return io[1].read(addr);   // 58XX dip
   if ((addr & 0xFFF0) == 0x6820) return customio3_r(addr & 0x0F);
-
-  if (addr >= 0xA000) return rom_main[addr - 0xA000];
-
   return 0xFF;
 }
 
-void GAME_IRAM gaplus::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
+void gaplus::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
   if (s == &sub_cpu) {
-    if (addr < 0x2000) { memory[addr] = val; return; }
     if ((addr & 0xF000) == 0x6000) {                // irq_2_ctrl_w: bit0 indirizzo
       sub_irq_mask = addr & 1;
       if (!sub_irq_mask) sub_cpu.irq_pending = 0;
-      return;
     }
     return;   // ROM, ignorato
   }
 
   if (s == &sub2_cpu) {
-    if ((addr & 0xFC00) == 0x0000) {                // namco_15xx amap
-      uint16_t o = addr & 0x03FF;
-      if (o < 0x40) soundregs[o] = val;
-      else namco15xx_ram[o - 0x40] = val;
-      return;
-    }
     if (addr >= 0x4000 && addr < 0x8000) {          // irq_3_ctrl_w: bit13 offset
       sub2_irq_mask = (addr < 0x6000) ? 1 : 0;
       if (!sub2_irq_mask) sub2_cpu.irq_pending = 0;
-      return;
     }
     return;   // watchdog (0x2000-0x3FFF) / ROM, ignorati
   }
 
   // main
-  if (addr < 0x0800) {
+  if (addr <= VRAM_WATCH_END) {
     memory[addr] = val;
-    if (!game_started && val != 0) game_started = 1;
+    // first character in VRAM: boot done, VRAM writes go to the map
+    if (val != 0) {
+      game_started = 1;
+      maps->main.mapWrite(0x0000, VRAM_WATCH_END, memory);
+    }
     return;
   }
-  if (addr < 0x2000) { memory[addr] = val; return; }   // spriteram
 
-  if ((addr & 0xFC00) == 0x6000) {
-    uint16_t o = addr & 0x03FF;
-    if (o < 0x40) soundregs[o] = val;
-    else namco15xx_ram[o - 0x40] = val;
-    return;
-  }
-  if ((addr & 0xFFF0) == 0x6800) { io[0].ram[addr & 0x0F] = val & 0x0F; return; }
-  if ((addr & 0xFFF0) == 0x6810) { io[1].ram[addr & 0x0F] = val & 0x0F; return; }
+  if ((addr & 0xFFF0) == 0x6800) { io[0].write(addr, val); return; }
+  if ((addr & 0xFFF0) == 0x6810) { io[1].write(addr, val); return; }
   if ((addr & 0xFFF0) == 0x6820) {
     unsigned char off = addr & 0x0F;
     if (off == 9 && val >= 0x0F) {
@@ -194,9 +163,8 @@ void GAME_IRAM gaplus::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
   if ((addr & 0xF000) == 0x8000) {                  // sreset_w: bit11 offset
     unsigned char running = ((addr - 0x8000) & 0x800) ? 0 : 1;
     if (running && subs_reset) {
-      m6809_reset(&sub_cpu);
-      m6809_reset(&sub2_cpu);
-      install_rom_direct();     // il reset azzera la finestra rom_direct
+      m6809_reset_map(&sub_cpu, maps->sub.pages());
+      m6809_reset_map(&sub2_cpu, maps->sub2.pages());
     }
     subs_reset = !running;
     wsg_enable = running;
@@ -216,14 +184,7 @@ void GAME_IRAM gaplus::m6809_write(m6809_state *s, uint16_t addr, uint8_t val) {
   // addr >= 0xA000 (fuori dai range sopra): ROM, ignorato
 }
 
-unsigned char GAME_IRAM gaplus::m6809_read_opcode(m6809_state *s, uint16_t addr) {
-  if (s == &sub_cpu) {
-    if (addr >= 0xA000) return rom_sub[addr - 0xA000];
-  } else if (s == &sub2_cpu) {
-    if (addr >= 0xE000) return rom_sub2[addr - 0xE000];
-  } else {
-    if (addr >= 0xA000) return rom_main[addr - 0xA000];
-  }
+unsigned char gaplus::m6809_read_opcode(m6809_state *s, uint16_t addr) {
   return m6809_read(s, addr);
 }
 
@@ -249,8 +210,9 @@ void gaplus::run_frame(void) {
   }
 
   if (!io_reset) {
-    customio_run_56(0);   // namcoio_1 = 56XX (input)
-    customio_run_58(1);   // namcoio_2 = 58XX (dip)
+    // namcoio_1 = 56XX (input), namcoio_2 = 58XX (dip); no DIP multiplexer
+    io[0].run56([this](uint8_t p) { return io_in(0, p); }, [](uint8_t) {});
+    io[1].run58([this](uint8_t p) { return io_in(1, p); }, [](uint8_t) {});
   }
 
   starfield_advance();
@@ -298,197 +260,6 @@ unsigned char gaplus::io_in(unsigned char chip, unsigned char port) {
     case 3: return dswa_low & 0x0F;
   }
   return 0x0F;
-}
-
-// credit mode: il chip conta monete/start da solo, crediti in BCD.
-// swap=0 (56XX): decine/unita' in ram[0]/ram[1]; ram[4]=P1,ram[6]=P2,
-// ram[5]/[7]=bottoni/start "level|edge" (identico a mappy/todruaga)
-void gaplus::handle_coins(unsigned char chip, unsigned char swap) {
-  nio_S *c = &io[chip];
-  int credit_add = 0, credit_sub = 0;
-
-  int val = ~io_in(chip, 0);
-  int toggled = val ^ c->lastcoins;
-  c->lastcoins = val;
-
-  if (val & toggled & 0x01) {
-    c->coins[0]++;
-    if (c->coins[0] >= (c->coins_per_cred[0] & 7)) {
-      credit_add = c->creds_per_coin[0] - (c->coins_per_cred[0] >> 3);
-      c->coins[0] -= c->coins_per_cred[0] & 7;
-    } else if (c->coins_per_cred[0] & 8)
-      credit_add = 1;
-  }
-  if (val & toggled & 0x02) {
-    c->coins[1]++;
-    if (c->coins[1] >= (c->coins_per_cred[1] & 7)) {
-      credit_add = c->creds_per_coin[1] - (c->coins_per_cred[1] >> 3);
-      c->coins[1] -= c->coins_per_cred[1] & 7;
-    } else if (c->coins_per_cred[1] & 8)
-      credit_add = 1;
-  }
-  if (val & toggled & 0x08)
-    credit_add = 1;
-
-  val = ~io_in(chip, 3);
-  toggled = val ^ c->lastbuttons;
-  c->lastbuttons = val;
-
-  if ((c->ram[8 + 1] & 0x0F) == 0) {
-    if (val & toggled & 0x04) {
-      if (c->credits >= 1) credit_sub = 1;
-    } else if (val & toggled & 0x08) {
-      if (c->credits >= 2) credit_sub = 2;
-    }
-  }
-
-  c->credits += credit_add - credit_sub;
-
-  c->ram[0 ^ swap] = (c->credits / 10) & 0x0F;
-  c->ram[1 ^ swap] = (c->credits % 10) & 0x0F;
-  if (credit_add) c->ram[2 ^ swap] = credit_add & 0x0F;
-  if (credit_sub) c->ram[3 ^ swap] = credit_sub & 0x0F;
-
-  c->ram[4] = (~io_in(chip, 1)) & 0x0F;
-  c->ram[5] = (((val & 0x05) << 1) | (val & toggled & 0x05)) & 0x0F;
-  c->ram[6] = (~io_in(chip, 2)) & 0x0F;
-  c->ram[7] = ((val & 0x0A) | ((val & toggled & 0x0A) >> 1)) & 0x0F;
-}
-
-void gaplus::customio_run_56(unsigned char chip) {
-  nio_S *c = &io[chip];
-
-  switch (c->ram[8] & 0x0F) {
-    case 0:   // nop
-      break;
-
-    case 1:   // lettura diretta degli switch (56XX: scrive ram[0..3]!)
-      c->ram[0] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[1] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[2] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[3] = (~io_in(chip, 3)) & 0x0F;
-      dipmux_sel = c->ram[9] & 1;
-      break;
-
-    case 2:   // coinage
-      c->coins_per_cred[0] = c->ram[9]  & 0x0F;
-      c->creds_per_coin[0] = c->ram[10] & 0x0F;
-      c->coins_per_cred[1] = c->ram[11] & 0x0F;
-      c->creds_per_coin[1] = c->ram[12] & 0x0F;
-      break;
-
-    case 4:   // credit mode (56XX: BCD in ram[0]/ram[1], swap=0)
-      handle_coins(chip, 0);
-      break;
-
-    case 8: { // bootup check a checksum: ram[0..1] = somma di ram[9..15]
-      int sum = 0;
-      for (int i = 9; i < 16; i++)
-        sum += c->ram[i] & 0x0F;
-      c->ram[0] = (sum >> 4) & 0x0F;
-      c->ram[1] = sum & 0x0F;
-      break;
-    }
-
-    case 9:   // lettura DIP multiplexata (pin 13 -> LS157 select)
-      dipmux_sel = 0;
-      c->ram[0] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[2] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[4] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[6] = (~io_in(chip, 3)) & 0x0F;
-      dipmux_sel = 1;
-      c->ram[1] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[3] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[5] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[7] = (~io_in(chip, 3)) & 0x0F;
-      break;
-  }
-}
-
-void gaplus::customio_run_58(unsigned char chip) {
-  nio_S *c = &io[chip];
-
-  switch (c->ram[8] & 0x0F) {
-    case 0:   // nop
-      break;
-
-    case 1:   // lettura diretta degli switch
-      c->ram[4] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[5] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[6] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[7] = (~io_in(chip, 3)) & 0x0F;
-      break;
-
-    case 2:   // coinage
-      c->coins_per_cred[0] = c->ram[9]  & 0x0F;
-      c->creds_per_coin[0] = c->ram[10] & 0x0F;
-      c->coins_per_cred[1] = c->ram[11] & 0x0F;
-      c->creds_per_coin[1] = c->ram[12] & 0x0F;
-      break;
-
-    case 3:   // credit mode (58XX: BCD in ram[2]/ram[3], swap=2)
-      handle_coins(chip, 2);
-      break;
-
-    case 4:   // lettura DIP multiplexata (pin 13 -> LS157 select)
-      dipmux_sel = 0;
-      c->ram[0] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[2] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[4] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[6] = (~io_in(chip, 3)) & 0x0F;
-      dipmux_sel = 1;
-      c->ram[1] = (~io_in(chip, 0)) & 0x0F;
-      c->ram[3] = (~io_in(chip, 1)) & 0x0F;
-      c->ram[5] = (~io_in(chip, 2)) & 0x0F;
-      c->ram[7] = (~io_in(chip, 3)) & 0x0F;
-      break;
-
-    case 5: {
-      // src/mame/namco/namcoio.cpp#417
-      // bootup check
-      // mode 5 values are checked against these numbers during power up
-      // gaplus: 9-15 = f f f f f f f, expects 0-1 = f f
-      /*
-         This has been determined to be the result of repeated XORs,
-         controlled by a 7-bit LFSR. The following algorithm should be
-         equivalent to the original one (though probably less efficient).
-         The first nibble of the result however is uncertain. It is usually
-         0, but in some cases it toggles between 0 and F. We use a kludge
-         to give Gaplus the F it expects.
-      */
-      #define NEXT(n) ((((n) & 1) ? (n) ^ 0x90 : (n)) >> 1)
-      int i, n, rng, seed;
-
-      n = ((c->ram[9] & 0x0F) * 16 + (c->ram[10] & 0x0F)) & 0x7F;
-      seed = 0x22;
-      for (i = 0; i < n; i++)
-        seed = NEXT(seed);
-
-      for (i = 1; i < 8; i++) {
-        n = 0;
-        rng = seed;
-        if (rng & 1) n ^= ~(c->ram[11] & 0x0F);
-        rng = NEXT(rng);
-        seed = rng;
-        if (rng & 1) n ^= ~(c->ram[10] & 0x0F);
-        rng = NEXT(rng);
-        if (rng & 1) n ^= ~(c->ram[9] & 0x0F);
-        rng = NEXT(rng);
-        if (rng & 1) n ^= ~(c->ram[15] & 0x0F);
-        rng = NEXT(rng);
-        if (rng & 1) n ^= ~(c->ram[14] & 0x0F);
-        rng = NEXT(rng);
-        if (rng & 1) n ^= ~(c->ram[13] & 0x0F);
-        rng = NEXT(rng);
-        if (rng & 1) n ^= ~(c->ram[12] & 0x0F);
-
-        c->ram[i] = (~n) & 0x0F;
-      }
-      c->ram[0] = (c->ram[9] & 0x0F) == 0x0F ? 0x0F : 0x00;
-      #undef NEXT
-      break;
-    }
-  }
 }
 
 // ============================================================================
@@ -583,38 +354,13 @@ void gaplus::prepare_frame(void) {
 
 // sprite 16x16 3bpp (valori 0-7 impacchettati a nibble): trasparenza =
 // colormap 0 (lookup 0xFF nel converter)
-void gaplus::blit_sprite(short row, unsigned char s) {
+// sprite 16x16 3bpp (4bpp cells), color 0 transparent
+void gaplus::blit_sprite(const blit::Strip &strip, unsigned char s) {
   unsigned short code = sprite[s].code | ((unsigned short)sprite[s].color_block << 8);
-  SpriteRows4bpp spr(sprites[code], sprite[s].flags & 3);
   const unsigned short *colors = cmap_sprites[sprite[s].color & 0x3F];
-
-  short y_offset = sprite[s].y - 8 * row;
-
-  unsigned char lines2draw = 8;
-  if (y_offset < -8) lines2draw = 16 + y_offset;
-
-  unsigned short startline = 0;
-  if (y_offset > 0) {
-    startline = y_offset;
-    lines2draw = 8 - y_offset;
-  }
-
-  if (y_offset < 0)
-    spr.skip(-y_offset);
-
-  short x = sprite[s].x;
-  unsigned char c0 = (x < 0) ? -x : 0;
-  unsigned char c1 = (x > 224 - 16) ? 224 - x : 16;
-
-  unsigned short *ptr = frame_buffer + x + 224 * startline;
-  for (unsigned char r = 0; r < lines2draw; r++, ptr += 224) {
-    uint32_t pix[2];
-    spr.next(pix);
-    for (unsigned char c = c0; c < c1; c++) {
-      unsigned short col = colors[(pix[c >> 3] >> (4 * (c & 7))) & 0x0F];
-      if (col) ptr[c] = col;
-    }
-  }
+  const blit::Cells<uint32_t> cells = {sprites[code], 16, 16};
+  blit::draw(strip, cells, sprite[s].x, sprite[s].y, sprite[s].flags & 3, colors,
+             blit::opaqueByColor(colors, SPRITE_PENS));
 }
 
 // ============================================================================
@@ -623,27 +369,20 @@ void gaplus::blit_sprite(short row, unsigned char s) {
 // todruaga ma senza lo scroll per colonna)
 // ============================================================================
 
-void gaplus::blit_tile(short row, char col, char prio) {
+// color 0 is transparent in both passes (MAME configure_groups, pen lut
+// 0x0F): the starfield shows through
+void gaplus::blit_tile(const blit::Strip &strip, short row, char col, char prio) {
   unsigned short addr = tileaddr[row][col];
   unsigned char attr = memory[0x400 + addr];
-  if (((attr >> 6) & 1) != prio)
+  if (((attr >> 6) & 1) != prio) {
     return;
+  }
 
   unsigned short tile_idx = memory[addr] + ((attr & 0x80) << 1);
-  const unsigned short *tile = tiles[tile_idx];
   const unsigned short *colors = prio ? cmap_prio[attr & 0x3F] : cmap_tiles[attr & 0x3F];
-
-  unsigned short *ptr = frame_buffer + 8 * col;
-  for (char r = 0; r < 8; r++, ptr += (224 - 8)) {
-    unsigned short pix = *tile++;
-    for (char c = 0; c < 8; c++, pix >>= 2) {
-      unsigned short cc = colors[pix & 3];
-      if (cc) *ptr = cc;   // pen lut==0x0F (nudge->0) e' TRASPARENTE in
-                           // ENTRAMBE le passate (configure_groups MAME,
-                           // 0xff): lascia intravedere lo starfield sotto
-      ptr++;
-    }
-  }
+  const blit::Cells<uint16_t> tile = {tiles[tile_idx], 8, 8};
+  blit::draw(strip, tile, 8 * col, strip.top, FLIP_NONE, colors,
+             blit::opaqueByColor(colors, TILE_PENS));
 }
 
 void gaplus::render_row(short row) {
@@ -666,15 +405,20 @@ void gaplus::render_row(short row) {
     }
   }
 
-  for (char col = 0; col < 28; col++)
-    blit_tile(row, col, 0);
+  const blit::Strip strip = {frame_buffer, GAPLUS_WIDTH, (int16_t)(8 * row)};
+  for (char col = 0; col < 28; col++) {
+    blit_tile(strip, row, col, 0);
+  }
 
-  for (unsigned char s = 0; s < active_sprites; s++)
-    if ((sprite[s].y < 8 * (row + 1)) && ((sprite[s].y + 16) > 8 * row))
-      blit_sprite(row, s);
+  for (unsigned char s = 0; s < active_sprites; s++) {
+    if ((sprite[s].y < 8 * (row + 1)) && ((sprite[s].y + 16) > 8 * row)) {
+      blit_sprite(strip, s);
+    }
+  }
 
-  for (char col = 0; col < 28; col++)
-    blit_tile(row, col, 1);
+  for (char col = 0; col < 28; col++) {
+    blit_tile(strip, row, col, 1);
+  }
 }
 
 #endif // GAME_GAPLUS
