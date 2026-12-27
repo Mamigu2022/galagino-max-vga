@@ -11,11 +11,32 @@
 #include "scramble_tilemap.h"
 #include "scramble_cmap.h"
 
-scramble::scramble()
+// AY 0 at I/O 0x10 / 0x20, AY 1 (latch, timer) at 0x40 / 0x80; RC filter
+// select at 0x9000; 1 KB RAM mirrored over 0x8000-0x8fff; IRQ on the falling
+// edge of bit 3 of PPI1 port B.
+static const KonamiSound::Layout SCRAMBLE_SOUND = {
+  KonamiSound::BUS_IO, 2, 1, {{0x10, 0x20}, {0x40, 0x80}},
+  0x8000, 0x0400, 0x8fff, 0x9000, 0x9fff, KonamiSound::IRQ_FALLING,
+  KonamiSound::TIMER_GALAXIAN, 8, 7
+};
+
+// Wait loops of the sound program for the next timer tick on port B:
+//   02b3: ld a,0f; out (40),a; in a,(80); and 80; jr nz,02b3
+//   02bd: ld a,0f; out (40),a; in a,(80); and 80; jr z,02bd
+// A pass takes 48 cycles, the read comes 18 cycles in.
+static const KonamiSound::IdleLoops SCRAMBLE_IDLE = {
+  {0x02b3, 48, 18, 0x80, KonamiSound::STAY_SET, 0},
+  {0x02bd, 48, 18, 0x80, KonamiSound::STAY_CLEAR, 0},
+};
+
+scramble::scramble() : scramble(SCRAMBLE_IDLE) {}
+
+scramble::scramble(const KonamiSound::IdleLoops &soundIdle)
   : scramble_audio_rom(scramble_audio_rom_blob),
     scramble_main_rom(scramble_main_rom_blob),
     scramble_spritemap(scramble_spritemap_blob),
-    scramble_tilemap(scramble_tilemap_blob) {}
+    scramble_tilemap(scramble_tilemap_blob),
+    sound(SCRAMBLE_SOUND, soundIdle) {}
 
 void scramble::start() {
   stars.init();
@@ -54,14 +75,11 @@ void scramble::init(Input *input, unsigned short *framebuffer, sprite_S *spriteb
 // adds its main RAM; the 256 bytes of object RAM stay with ioRead / ioWrite.
 void scramble::mapBoard(const unsigned char *mainRom, unsigned short mainRomSize,
                         const unsigned char *audioRom, unsigned char *audioRam) {
-  static const unsigned short CPU2_RAM_END = CPU2_RAM_ADDR + CPU2_RAM_SIZE - 1;
-
   maps[0].unmap(0x0000, 0xffff);
   maps[1].unmap(0x0000, 0xffff);
   maps[0].mapRead(0x0000, mainRomSize - 1, mainRom);
-  maps[1].mapRead(0x0000, CPU2_ROM_SIZE - 1, audioRom);
-  maps[1].mapRead(CPU2_RAM_ADDR, CPU2_RAM_END, audioRam);
-  maps[1].mapWrite(CPU2_RAM_ADDR, CPU2_RAM_END, audioRam);
+  sound.attach(audioRom, CPU2_ROM_SIZE, audioRam);
+  sound.mapMemory(maps[1]);
   selectCpu(0, maps[0]);
 }
 
@@ -190,12 +208,10 @@ void scramble::ioWrite(unsigned short Addr, unsigned char Value) {
       case 0x8203: // PPI1 - Control Register
         return;
       case 0x8200: // PPI1 - Port A goes to AY
-        sound_latch = Value;
+        sound.latch(Value);
         return;
       case 0x8201: // PPI1 - Port B
-        if((Value & 0x08) && !snd_irq_last)
-          snd_irq_state = Value;
-        snd_irq_last = Value & 0x08;
+        sound.irq(Value & 0x08);
         return;
       case 0x8202: // PPI1 - Port C
         protectionState = (protectionState << 4) | (Value & 0x0f);
@@ -223,110 +239,28 @@ void scramble::ioWrite(unsigned short Addr, unsigned char Value) {
     }
   }
   else {
-    // this is memory mapped sound filters, not RAM
-    if (Addr >= CPU2_FILTER_ADDR && Addr < CPU2_FILTER_ADDR + CPU2_FILTER_SIZE) {
-      filterWrite(Addr - CPU2_FILTER_ADDR);
-      return;
-    }
-  }
-}
-
-void scramble::filterWrite(unsigned short select) {
-  aylog.write(FILTER_LO, select & 0xff);
-  aylog.write(FILTER_HI, select >> 8);
-  aylog.write(FILTER_ON, 1);
-}
-
-// Cutoff of the RC filter per voice, from the capacitors switched in:
-// 0.22 uF alone 720 Hz, 0.047 uF alone 3.4 kHz, both 600 Hz, none unfiltered.
-void scramble::applyFilters(const uint8_t *regs) {
-  static const uint16_t CUTOFF_HZ[4] = {0, 720, 3400, 600};
-  static const int VOICES = 6;
-  static const int VOICES_PER_CHIP = 3;
-
-  if (!regs[FILTER_ON]) {
-    return;
-  }
-  const uint16_t select = regs[FILTER_LO] | (regs[FILTER_HI] << 8);
-  if (select == filterSelect && filterOn) {
-    return;
-  }
-  filterSelect = select;
-  filterOn = 1;
-
-  for (int v = 0; v < VOICES; v++) {
-    const int caps = ~(select >> (2 * v)) & 3;
-    ay[v / VOICES_PER_CHIP].setLowpass(v % VOICES_PER_CHIP, CUTOFF_HZ[caps]);
+    // memory mapped sound filters, not RAM
+    sound.wr(Addr, Value);
   }
 }
 
 unsigned char scramble::inZ80(unsigned short Port) {
-  static const unsigned char _timer[10] = {
-    0x00, 0x10, 0x20, 0x30, 0x40, 0x90, 0xa0, 0xb0, 0xa0, 0xd0
-  };
-
-  switch (Port & 0xff) {
-    case AY1_DATA_PORT:
-      if (ay_port < 14)
-        return soundregs[AY1_OFFSET + ay_port];
-      break;
-    case AY2_DATA_PORT:
-      if (ay_port < 14)
-        return soundregs[AY2_OFFSET + ay_port];
-      if (ay_port == 14)
-        return sound_latch;
-      if (ay_port == 15) {
-        // Port B = timer: LS90 bi-quinary counter, divide-by-5120
-        // MAME: scramble_timer[(total_cycles / 512) % 10]
-        return _timer[(snd_icnt / 40) % 10];
-      }
-      break;
-  }
-
-  return 0x00;
+  return sound.in(Port & 0xff);
 }
 
 void scramble::outZ80(unsigned short Port, unsigned char Value) {
-
-  switch (Port & 0xff) {
-    case AY1_ADDR_PORT:
-      ay_port = Value & 0x0f;
-      return;
-    case AY1_DATA_PORT:
-      if (ay_port < 14) {
-        soundregs[AY1_OFFSET + ay_port] = Value;
-        aylog.write(AY1_OFFSET + ay_port, Value);
-      }
-      return;
-    case AY2_ADDR_PORT:
-      ay_port = Value & 0x0f;
-      return;
-    case AY2_DATA_PORT:
-      if (ay_port < 14) {
-        soundregs[AY2_OFFSET + ay_port] = Value;
-        aylog.write(AY2_OFFSET + ay_port, Value);
-      }
-      return;
-  }
+  sound.out(Port & 0xff, Value);
 }
 
 void scramble::run_frame(void) {
   // Main Z80 @ 3.072 MHz; Sound Z80 @ 1.789 MHz + 2x AY-3-8910
-  aylog.beginFrame(INST_PER_FRAME);
+  sound.beginFrame(INST_PER_FRAME);
   for(int i= 0; i < INST_PER_FRAME; i++) {
-    aylog.at(i);
     selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
-    selectCpu(1, maps[1]); StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
-
-    // "latch" IRQ: only deliver when sound CPU has interrupts enabled (EI)
-    // Same pattern as Frogger — prevents lost IRQs during DI periods
-    if((snd_irq_state & 0x08) && (cpu[1].IFF & IFF_1)) {
-      IntZ80(&cpu[1], INT_RST38);
-      snd_irq_state = 0; //&= ~0x08;
-    }
+    selectCpu(1, maps[1]); sound.run(cpu[1]);
   }
 
-  aylog.endFrame();
+  sound.endFrame();
 
   vblank.publish([this](VideoState &v) {
     memcpy(v.vram, video_ram, sizeof(v.vram));

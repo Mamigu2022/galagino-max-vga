@@ -14,6 +14,9 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
 #include "../../src/machines/galaxianboard/galaxian_board.cpp"
 #include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/scramble/scramble.cpp"
@@ -54,8 +57,8 @@ static const int AY_REGS = 28;
 
 // Register changes between the states the audio side renders, 100 frames
 // after a sound command. Command 34 writes about 950 AY registers in that
-// time (MAME: 977); one register snapshot per audio chunk sees at most 6
-// states per frame.
+// time; one register snapshot per audio chunk sees at most 6 states per
+// frame.
 static int register_changes(int cmd, int frames) {
   Arena::init();
   supercobra *m = new supercobra();
@@ -76,7 +79,7 @@ static int register_changes(int cmd, int frames) {
     }
     m->run_frame();
     for (int c = 0; c < CHUNKS_PER_FRAME; c++) {
-      m->aylog.play(out, AUDIO_CHUNK, [&](const uint8_t *regs, int16_t *, int) {
+      m->sound.log.play(out, AUDIO_CHUNK, [&](const uint8_t *regs, int16_t *, int) {
         for (int r = 0; r < AY_REGS; r++) {
           changes += regs[r] != prev[r];
           prev[r] = regs[r];

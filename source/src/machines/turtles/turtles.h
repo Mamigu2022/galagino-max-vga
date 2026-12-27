@@ -24,7 +24,7 @@
 // Audio CPU (Z80 @ 1.78975 MHz):
 //   0x0000-0x1fff: ROM (2x4KB = 8KB)
 //   0x8000-0x8fff: Sound RAM (4KB)
-//   0x9000-0x9fff: Audio filters (ignored)
+//   0x9000-0x9fff: Audio filters
 //
 // IO (audio CPU, mask 0x00ff):
 //   0x0010: AY8910 #1 address_w
@@ -41,6 +41,8 @@ protected:
   Asset<unsigned char, COMPRESSED> turtles_main_rom;
   Asset<uint32_t[16], COMPRESSED> turtles_spritemap;
   Asset<unsigned short[8], COMPRESSED> turtles_tilemap;
+  // a subclass with its own sound program (amidar)
+  explicit turtles(const KonamiSound::IdleLoops &soundIdle);
 public:
   turtles();
 
@@ -87,7 +89,7 @@ protected:
   static constexpr unsigned short CPU1_MEM_FREE      = CPU1_EXTRA2_OFFSET + CPU1_EXTRA2_SIZE;
 
   static constexpr unsigned short CPU2_RAM_ADDR   = 0x8000;
-  static constexpr unsigned short CPU2_RAM_SIZE   = 0x1000;
+  static constexpr unsigned short CPU2_RAM_SIZE   = 0x0400;
   static constexpr unsigned short CPU2_RAM_OFFSET = CPU1_MEM_FREE;
   static constexpr unsigned short CPU2_MEM_FREE   = CPU2_RAM_OFFSET + CPU2_RAM_SIZE;
   static_assert(CPU2_MEM_FREE <= RAMSIZE, "RAMSIZE too low for turtles/amidar");

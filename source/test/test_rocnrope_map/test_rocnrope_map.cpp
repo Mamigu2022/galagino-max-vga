@@ -20,6 +20,10 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
+#include "../konami_sound_state.h"
 #include "../../src/machines/rocnrope/rocnrope.cpp"
 #undef private
 #undef protected
@@ -57,7 +61,11 @@ unsigned char m6809_read(m6809_state *s, uint16_t a) { return machine->m6809_rea
 unsigned char m6809_read_opcode(m6809_state *s, uint16_t a) { return machine->m6809_read_opcode(s, a); }
 void m6809_write(m6809_state *s, uint16_t a, uint8_t v) { machine->m6809_write(s, a, v); }
 extern "C" {
-unsigned char OpZ80_INL(unsigned short a) { PROBE(0); return machine->opZ80(a); }
+unsigned char OpZ80_INL(unsigned short a) {
+  PROBE(0);
+  countIdleFetch(a);  // the sound Z80 is the only one
+  return machine->opZ80(a);
+}
 unsigned char OpPrefixZ80_INL(unsigned short a) { PROBE(1); return machine->opPrefixZ80(a); }
 unsigned char RdZ80(unsigned short a) { PROBE(1); return machine->rdZ80(a); }
 void WrZ80(unsigned short a, unsigned char v) { PROBE(2); machine->wrZ80(a, v); }
@@ -91,6 +99,8 @@ template <class M> static M *boot(const ArenaPlan *plan) {
   }
   M *m = new M();
   machine = m;
+  idleSound = &m->sound;
+  idleFetches = 0;
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
   machine->start();
@@ -128,12 +138,14 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   h = hash(h, regs, sizeof(regs));
   h = hash(h, m->work_ram, m->WORK_RAM_BYTES);
   h = hash(h, m->snd_ram, m->SND_RAM_BYTES);
-  h = hash(h, m->ay_regs, sizeof(m->ay_regs));
-  const uint32_t state[] = {m->irq_mask, m->snd_irq_last, m->snd_irq_pend, m->soundlatch, m->ay_addr[0],
-                            m->ay_addr[1], (uint32_t)m->snd_icnt};
+  const KonamiSound &s = m->sound;
+  h = hash(h, s.regs, sizeof(s.regs));
+  const uint32_t state[] = {m->irq_mask, s.irqLast, s.irqPending, s.latchValue, s.addr[0], s.addr[1], s.timerCycles,
+                            (uint32_t)s.debt};
   h = hash(h, state, sizeof(state));
-  (void)m;
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  uint8_t soundregs[sizeof(machine->soundregs)];
+  oldSoundregs(s, soundregs, WITHOUT_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M>
@@ -162,13 +174,14 @@ static void check(const char *name, const ArenaPlan *plan, int frames, bool play
   shareTotal = shareMapped = 0;
 #endif
   TEST_ASSERT_EQUAL_HEX32(expect, h);
+  checkIdleFetches(name, frames);
   TEST_ASSERT_TRUE(machine->game_started);
 #endif
 }
 
 static void test_rocnrope(void) {
-  check<rocnrope>("rocnrope", nullptr, 6000, false, 0x5a2879a0);
-  check<rocnrope>("rocnrope", nullptr, 12000, true, 0xecb13b31);
+  check<rocnrope>("rocnrope", nullptr, 6000, false, 0xff14774f);
+  check<rocnrope>("rocnrope", nullptr, 12000, true, 0x4bd3acbb);
 }
 
 #include "../frame_trace.h"
@@ -177,6 +190,29 @@ static void test_rocnrope(void) {
 static void test_frames(void) {
   boot<rocnrope>(nullptr);
   checkFrames("rocnrope", machine, frame_buffer, keys, 0x9f33d21f);
+}
+
+#include "../audio_trace.h"
+
+// rendered audio, recorded before the shared Konami sound board
+static void test_audio(void) {
+  boot<rocnrope>(nullptr);
+  checkAudio("rocnrope", machine, keys, 0xf21aa47d);
+}
+
+// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer: after the audio
+// run the filters were set at least once.
+static void test_filters(void) {
+  uint32_t audible;
+  boot<rocnrope>(nullptr);
+  audioHash(machine, keys, 0, 3000, audible);
+  TEST_ASSERT_TRUE(static_cast<rocnrope *>(machine)->sound.filterOn);
+}
+
+// Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.
+static void test_audio_in_range(void) {
+  boot<rocnrope>(nullptr);
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys));
 }
 
 #ifdef LED_PIN
@@ -195,6 +231,9 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_rocnrope);
   RUN_TEST(test_frames);
+  RUN_TEST(test_audio);
+  RUN_TEST(test_filters);
+  RUN_TEST(test_audio_in_range);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

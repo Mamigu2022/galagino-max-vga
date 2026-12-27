@@ -25,6 +25,10 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
+#include "../konami_sound_state.h"
 #include "../../src/machines/galaxianboard/galaxian_board.cpp"
 #include "../../src/machines/galaxianboard/galaxian_stars.cpp"
 #include "../../src/machines/scramble/scramble.cpp"
@@ -55,7 +59,13 @@ static uint32_t probe[2][3][64];
 #define PROBE(k)
 #endif
 extern "C" {
-unsigned char OpZ80_INL(unsigned short a) { PROBE(0); return machine->opZ80(a); }
+unsigned char OpZ80_INL(unsigned short a) {
+  PROBE(0);
+  if (machine->current_cpu == 1) {
+    countIdleFetch(a);
+  }
+  return machine->opZ80(a);
+}
 unsigned char OpPrefixZ80_INL(unsigned short a) { PROBE(0); return machine->opPrefixZ80(a); }
 unsigned char RdZ80(unsigned short a) { PROBE(1); return machine->rdZ80(a); }
 void WrZ80(unsigned short a, unsigned char v) { PROBE(2); machine->wrZ80(a, v); }
@@ -83,7 +93,10 @@ template <class M> static void boot(void) {
   }
   delete machine;
   Arena::reset();  // as the menu does between games
-  machine = new M();
+  M *m = new M();
+  machine = m;
+  idleSound = &m->sound;
+  idleFetches = 0;
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
   machine->start();
@@ -113,7 +126,9 @@ template <class M> static uint32_t run(int frames, bool play) {
     h = hash(h, &machine->cpu[c], offsetof(Z80, R) + 1);
   }
   h = hash(h, memory, sizeof(memory));
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  uint8_t soundregs[sizeof(machine->soundregs)];
+  oldSoundregs(static_cast<scramble *>(machine)->sound, soundregs, WITHOUT_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M> static void check(const char *name, int frames, bool play, uint32_t expect) {
@@ -138,27 +153,40 @@ template <class M> static void check(const char *name, int frames, bool play, ui
 #else
   TEST_ASSERT_EQUAL_HEX32(expect, h);
   TEST_ASSERT_TRUE(machine->game_started);
+  checkIdleFetches(name, frames);
 #endif
 }
 
 static void test_scramble(void) {
-  check<scramble>("scramble", 6000, false, 0x2c27840c);
-  check<scramble>("scramble", 12000, true, 0xe7cb4170);
+  check<scramble>("scramble", 6000, false, 0xddc5e5fb);
+  check<scramble>("scramble", 12000, true, 0x26ab93f4);
 }
 
 static void test_supercobra(void) {
-  check<supercobra>("supercobra", 6000, false, 0xdf4474e3);
-  check<supercobra>("supercobra", 12000, true, 0x0d4e47ec);
+  check<supercobra>("supercobra", 6000, false, 0xe29e9492);
+  check<supercobra>("supercobra", 12000, true, 0x9f13db28);
 }
 
 static void test_turtles(void) {
-  check<turtles>("turtles", 6000, false, 0xabcb8f31);
-  check<turtles>("turtles", 12000, true, 0x4fe496c4);
+  check<turtles>("turtles", 6000, false, 0xa471b1e8);
+  check<turtles>("turtles", 12000, true, 0x5b093253);
 }
 
 static void test_amidar(void) {
-  check<amidar>("amidar", 6000, false, 0x563ca0f8);
-  check<amidar>("amidar", 12000, true, 0xb354c1ca);
+  check<amidar>("amidar", 6000, false, 0xc4101ce5);
+  check<amidar>("amidar", 12000, true, 0x49df0dce);
+}
+
+// MAME konami_sound_map: 1 KB at 0x8000, mirrored over 0x8000-0x8fff
+static void test_sound_ram_mirror(void) {
+  boot<scramble>();
+  checkRamMirror(*static_cast<scramble *>(machine), 0x8000, 0x0400, 0x8fff);
+  boot<supercobra>();
+  checkRamMirror(*static_cast<supercobra *>(machine), 0x8000, 0x0400, 0x8fff);
+  boot<turtles>();
+  checkRamMirror(*static_cast<turtles *>(machine), 0x8000, 0x0400, 0x8fff);
+  boot<amidar>();
+  checkRamMirror(*static_cast<amidar *>(machine), 0x8000, 0x0400, 0x8fff);
 }
 
 #include "../frame_trace.h"
@@ -173,6 +201,46 @@ static void test_frames(void) {
   checkFrames("turtles", machine, frame_buffer, keys, 0xeee8ca51);
   boot<amidar>();
   checkFrames("amidar", machine, frame_buffer, keys, 0xdf9310b0);
+}
+
+#include "../audio_trace.h"
+
+// rendered audio, recorded before the shared Konami sound board. The
+// attract mode is silent and a coin during the ROM test is lost: the key
+// script starts after BOOT_FRAMES.
+static void test_audio(void) {
+  static const int BOOT_FRAMES = 1000;
+  boot<scramble>();
+  checkAudio("scramble", machine, keys, 0x90b98bd3, BOOT_FRAMES);
+  boot<supercobra>();
+  checkAudio("supercobra", machine, keys, 0x48c6a477, BOOT_FRAMES);
+  boot<turtles>();
+  checkAudio("turtles", machine, keys, 0x16a6834f, BOOT_FRAMES);
+  boot<amidar>();
+  checkAudio("amidar", machine, keys, 0xfcd8785f, BOOT_FRAMES);
+}
+
+// The sound CPU's RC filter select (0x9000) reaches the renderer: after the audio
+// run the filters were set at least once.
+static void test_filters(void) {
+  static const int BOOT_FRAMES = 1000;
+  uint32_t audible;
+  boot<turtles>();
+  audioHash(machine, keys, BOOT_FRAMES, 3000, audible);
+  TEST_ASSERT_TRUE(static_cast<turtles *>(machine)->sound.filterOn);
+}
+
+// Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.
+static void test_audio_in_range(void) {
+  static const int BOOT_FRAMES = 1000;
+  boot<scramble>();
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys, BOOT_FRAMES));
+  boot<supercobra>();
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys, BOOT_FRAMES));
+  boot<turtles>();
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys, BOOT_FRAMES));
+  boot<amidar>();
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys, BOOT_FRAMES));
 }
 
 #ifdef LED_PIN
@@ -199,7 +267,11 @@ int main(int, char **) {
   RUN_TEST(test_supercobra);
   RUN_TEST(test_turtles);
   RUN_TEST(test_amidar);
+  RUN_TEST(test_sound_ram_mirror);
   RUN_TEST(test_frames);
+  RUN_TEST(test_audio);
+  RUN_TEST(test_filters);
+  RUN_TEST(test_audio_in_range);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

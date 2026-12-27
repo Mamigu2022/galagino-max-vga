@@ -18,6 +18,10 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
+#include "../konami_sound_state.h"
 #include "../../src/machines/timeplt/timeplt.cpp"
 #undef private
 #undef protected
@@ -52,7 +56,13 @@ static void tally(int k, unsigned short a) {
 #define PROBE(k)
 #endif
 extern "C" {
-unsigned char OpZ80_INL(unsigned short a) { PROBE(0); return machine->opZ80(a); }
+unsigned char OpZ80_INL(unsigned short a) {
+  PROBE(0);
+  if (machine->current_cpu == 1) {
+    countIdleFetch(a);
+  }
+  return machine->opZ80(a);
+}
 unsigned char OpPrefixZ80_INL(unsigned short a) { PROBE(1); return machine->opPrefixZ80(a); }
 unsigned char RdZ80(unsigned short a) { PROBE(1); return machine->rdZ80(a); }
 void WrZ80(unsigned short a, unsigned char v) { PROBE(2); machine->wrZ80(a, v); }
@@ -86,6 +96,8 @@ template <class M> static M *boot(const ArenaPlan *plan) {
   }
   M *m = new M();
   machine = m;
+  idleSound = &m->sound;
+  idleFetches = 0;
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
   machine->start();
@@ -117,9 +129,10 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   }
   h = hash(h, memory, sizeof(memory));
   h = hash(h, m->snd_ram, sizeof(m->snd_ram));
-  h = hash(h, m->ay_regs, sizeof(m->ay_regs));
-  (void)m;
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  h = hash(h, m->sound.regs, sizeof(m->sound.regs));
+  uint8_t soundregs[sizeof(machine->soundregs)];
+  oldSoundregs(m->sound, soundregs, WITHOUT_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M>
@@ -148,13 +161,37 @@ static void check(const char *name, const ArenaPlan *plan, int frames, bool play
   shareTotal = shareMapped = 0;
 #endif
   TEST_ASSERT_EQUAL_HEX32(expect, h);
+  checkIdleFetches(name, frames);
   TEST_ASSERT_TRUE(machine->game_started);
 #endif
 }
 
 static void test_timeplt(void) {
-  check<timeplt>("timeplt", nullptr, 6000, false, 0xa174354b);
-  check<timeplt>("timeplt", nullptr, 12000, true, 0x97f30ed2);
+  check<timeplt>("timeplt", nullptr, 6000, false, 0xfa27b2cd);
+  check<timeplt>("timeplt", nullptr, 12000, true, 0x6844b2a7);
+}
+
+#include "../audio_trace.h"
+
+// rendered audio, recorded before the shared Konami sound board
+static void test_audio(void) {
+  boot<timeplt>(nullptr);
+  checkAudio("timeplt", machine, keys, 0x6071cad1);
+}
+
+// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer: after the audio
+// run the filters were set at least once.
+static void test_filters(void) {
+  uint32_t audible;
+  boot<timeplt>(nullptr);
+  audioHash(machine, keys, 0, 3000, audible);
+  TEST_ASSERT_TRUE(static_cast<timeplt *>(machine)->sound.filterOn);
+}
+
+// Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.
+static void test_audio_in_range(void) {
+  boot<timeplt>(nullptr);
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys));
 }
 
 #ifdef LED_PIN
@@ -172,6 +209,9 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_timeplt);
+  RUN_TEST(test_audio);
+  RUN_TEST(test_filters);
+  RUN_TEST(test_audio_in_range);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

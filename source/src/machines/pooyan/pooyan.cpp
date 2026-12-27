@@ -8,11 +8,31 @@
 #include "pooyan_spritemap.h"
 #include "../../emulation/spriteflip.h"
 
+// the time pilot board
+static const KonamiSound::Layout POOYAN_SOUND = {
+  KonamiSound::BUS_MEMORY, 2, 0, {{0x00, 0x00}, {0x00, 0x00}},
+  0x3000, 0x0400, 0x3fff, 0x8000, 0xffff, KonamiSound::IRQ_RISING,
+  KonamiSound::TIMER_TIMEPLT, 9, 5
+};
+
+// Wait loops of the sound program for the next timer tick: port B is read
+// by rst 08 (ld (5000),a; ld a,(4000); ret):
+//   00cc: ld a,0f; rst 08; and 80; jr nz,00cc
+//   00d3: ld a,0f; rst 08; and 80; jr z,00d3
+// A pass takes 73 cycles, the read comes 31 cycles in.
+static const KonamiSound::IdleLoops POOYAN_IDLE = {
+  {0x00cc, 73, 31, 0x80, KonamiSound::STAY_SET, 0},
+  {0x00d3, 73, 31, 0x80, KonamiSound::STAY_CLEAR, 0},
+};
+
+static const uint16_t SOUND_ROM_SIZE = 0x2000;
+
 pooyan::pooyan()
   : pooyan_rom(pooyan_rom_blob),
     pooyan_snd_rom(pooyan_snd_rom_blob),
     pooyan_spritemap(pooyan_spritemap_blob),
-    pooyan_tilemap(pooyan_tilemap_blob) { }
+    pooyan_tilemap(pooyan_tilemap_blob),
+    sound(POOYAN_SOUND, POOYAN_IDLE) { }
 
 // ROMs and RAM through the maps; sprite RAM (256 bytes mirrored inside a
 // page) and I/O are left for ioRead / ioWrite
@@ -29,12 +49,8 @@ void pooyan::start(void) {
   main.mapWrite(0x8800, 0x8FFF, memory + POOYAN_WORKRAM);
 
   // sound: ROM 0x0000-0x1FFF, 1 KB RAM mirrored over 0x3000-0x3FFF
-  Z80Map &sound = maps[1];
-  sound.mapRead(0x0000, 0x1FFF, snd_rom_ptr);
-  for (uint32_t a = 0x3000; a < 0x4000; a += Z80Map::PAGE_BYTES) {
-    sound.mapRead(a, a + Z80Map::PAGE_BYTES - 1, snd_ram);
-    sound.mapWrite(a, a + Z80Map::PAGE_BYTES - 1, snd_ram);
-  }
+  sound.attach(snd_rom_ptr, SOUND_ROM_SIZE, snd_ram);
+  sound.mapMemory(maps[1]);
 
   selectCpu(0, maps[0]);
 }
@@ -50,31 +66,7 @@ void pooyan::mapVideoRam() {
 
 unsigned char pooyan::ioRead(unsigned short Addr) {
   if(current_cpu == 1) {
-    // ---- Sound CPU memory map (MAME: timeplt_sound_map) ----
-    // ROM 0x0000-0x2FFF (only 0x0000-0x1FFF has data, the rest reads 0xFF)
-    // AY#1 data read (0x4000, mirrored 0x4000-0x4FFF)
-    if((Addr & 0xF000) == 0x4000) {
-      unsigned char reg = ay_addr[0] & 0x0F;
-      if(reg == 14) return soundlatch;         // Port A = soundlatch
-      if(reg == 15) {
-        // Port B = timer: LS90 bi-quinary counter, divide-by-5120
-        // MAME: timeplt_timer[(total_cycles / 512) % 10]
-        // 2560 snd_icnt/frame, /44 = 58.2 tick/frame (target MAME 58.3)
-        static const unsigned char timeplt_timer[10] = {
-          0x00, 0x10, 0x20, 0x30, 0x40, 0x90, 0xa0, 0xb0, 0xa0, 0xd0
-        };
-        return timeplt_timer[(snd_icnt / 44) % 10];
-      }
-      return ay_regs[0][reg];
-    }
-
-    // AY#2 data read (0x6000, mirrored 0x6000-0x6FFF)
-    if((Addr & 0xF000) == 0x6000) {
-      unsigned char reg = ay_addr[1] & 0x0F;
-      return ay_regs[1][reg];
-    }
-
-    return 0xFF;
+    return sound.rd(Addr);
   }
 
   // ---- Main CPU memory map ----
@@ -124,36 +116,7 @@ unsigned char pooyan::ioRead(unsigned short Addr) {
 
 void pooyan::ioWrite(unsigned short Addr, unsigned char Value) {
   if(current_cpu == 1) {
-    // ---- Sound CPU writes (MAME: timeplt_sound_map) ----
-    // AY#1 data write (0x4000-0x4FFF mirrored)
-    if((Addr & 0xF000) == 0x4000) {
-      unsigned char reg = ay_addr[0] & 0x0F;
-      ay_regs[0][reg] = Value;
-      if(reg < 14) soundregs[reg] = Value;  // copy to audio engine
-      return;
-    }
-
-    // AY#1 address write (0x5000-0x5FFF mirrored)
-    if((Addr & 0xF000) == 0x5000) {
-      ay_addr[0] = Value & 0x0F;
-      return;
-    }
-
-    // AY#2 data write (0x6000-0x6FFF mirrored)
-    if((Addr & 0xF000) == 0x6000) {
-      unsigned char reg = ay_addr[1] & 0x0F;
-      ay_regs[1][reg] = Value;
-      if(reg < 14) soundregs[16 + reg] = Value;  // copy to audio engine
-      return;
-    }
-
-    // AY#2 address write (0x7000-0x7FFF mirrored)
-    if((Addr & 0xF000) == 0x7000) {
-      ay_addr[1] = Value & 0x0F;
-      return;
-    }
-
-    // Filter control writes 0x8000-0xFFFF (ignore, no RC filters in galagino)
+    sound.wr(Addr, Value);
     return;
   }
 
@@ -187,11 +150,7 @@ void pooyan::ioWrite(unsigned short Addr, unsigned char Value) {
     unsigned char bit_val = Value & 1;
     switch(bit_sel) {
       case 0: nmi_enable = bit_val; break;           // Q0 = NMI (irq) enable
-      case 1:                                        // Q1 = sound CPU IRQ trigger
-        // MAME: edge-triggered (0→1 only), not level-triggered
-        if(bit_val && !snd_irq_last) snd_irq_pending = 1;
-        snd_irq_last = bit_val;
-        break;
+      case 1: sound.irq(bit_val); break;             // Q1 = sound CPU IRQ trigger
       case 2: break;                                 // Q2 = mute audio (ignore)
       case 3: break;                                 // Q3 = coin counter 1
       case 4: break;                                 // Q4 = coin counter 2
@@ -204,7 +163,7 @@ void pooyan::ioWrite(unsigned short Addr, unsigned char Value) {
 
   // Sound latch 0xA100 (mirror 0x5E7F)
   if((Addr & 0xA180) == 0xA100) {
-    soundlatch = Value;
+    sound.latch(Value);
     return;
   }
 
@@ -216,21 +175,16 @@ void pooyan::ioWrite(unsigned short Addr, unsigned char Value) {
 // Pooyan: Main Z80 @ 3.072 MHz + Sound Z80 @ 1.789 MHz + 2x AY-3-8910
 // Stessi clock di Time Pilot: 1280 x (4 step main + 2 step sound) per frame
 void pooyan::run_frame(void) {
-  for(int i = 0; i < 1280; i++) {
+  static const int PASSES = 1280;
+  sound.beginFrame(PASSES);
+  for(int i = 0; i < PASSES; i++) {
     selectCpu(0, maps[0]);
     StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
 
     selectCpu(1, maps[1]);
-    StepZ80(&cpu[1]); snd_icnt++;
-    StepZ80(&cpu[1]); snd_icnt++;
-
-    // "latch" IRQ: only deliver when sound CPU has interrupts enabled (EI)
-    // Same pattern as Frogger — prevents lost IRQs during DI periods
-    if(snd_irq_pending && (cpu[1].IFF & IFF_1)) {
-      IntZ80(&cpu[1], INT_RST38);
-      snd_irq_pending = 0;
-    }
+    sound.run(cpu[1]);
   }
+  sound.endFrame();
 
   // Main CPU: NMI at VBlank
   if(nmi_enable) {

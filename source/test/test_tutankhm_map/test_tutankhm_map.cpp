@@ -18,7 +18,11 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
 #include "../../src/machines/tutankhm/tutankhm.cpp"
+#include "../konami_sound_state.h"
 #undef private
 #undef protected
 #endif
@@ -55,7 +59,11 @@ unsigned char m6809_read(m6809_state *s, uint16_t a) { return machine->m6809_rea
 unsigned char m6809_read_opcode(m6809_state *s, uint16_t a) { return machine->m6809_read_opcode(s, a); }
 void m6809_write(m6809_state *s, uint16_t a, uint8_t v) { machine->m6809_write(s, a, v); }
 extern "C" {
-unsigned char OpZ80_INL(unsigned short a) { PROBE(0); return machine->opZ80(a); }
+unsigned char OpZ80_INL(unsigned short a) {
+  PROBE(0);
+  countIdleFetch(a);  // the sound Z80 is the only one
+  return machine->opZ80(a);
+}
 unsigned char OpPrefixZ80_INL(unsigned short a) { PROBE(1); return machine->opPrefixZ80(a); }
 unsigned char RdZ80(unsigned short a) { PROBE(1); return machine->rdZ80(a); }
 void WrZ80(unsigned short a, unsigned char v) { PROBE(2); machine->wrZ80(a, v); }
@@ -89,6 +97,8 @@ template <class M> static M *boot(const ArenaPlan *plan) {
   }
   M *m = new M();
   machine = m;
+  idleSound = &m->sound;
+  idleFetches = 0;
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
   machine->start();
@@ -126,9 +136,10 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   h = hash(h, regs, sizeof(regs));
   h = hash(h, m->videoram, 32768);
   h = hash(h, m->snd_ram, sizeof(m->snd_ram));
-  h = hash(h, m->ay_regs, sizeof(m->ay_regs));
-  const uint32_t state[] = {m->irq_enable, m->irq_toggle, m->scroll_reg, m->soundlatch, m->snd_irq_pending,
-                            m->ay_addr[0], m->ay_addr[1], (uint32_t)m->snd_icnt, m->snd_irq_last};
+  const KonamiSound &s = m->sound;
+  h = hash(h, s.regs, sizeof(s.regs));
+  const uint32_t state[] = {m->irq_enable, m->irq_toggle, m->scroll_reg, s.latchValue, s.irqPending,
+                            s.addr[0], s.addr[1], s.timerCycles, s.irqLast, (uint32_t)s.debt};
   h = hash(h, state, sizeof(state));
   (void)m;
   return hash(h, machine->soundregs, sizeof(machine->soundregs));
@@ -160,13 +171,37 @@ static void check(const char *name, const ArenaPlan *plan, int frames, bool play
   shareTotal = shareMapped = 0;
 #endif
   TEST_ASSERT_EQUAL_HEX32(expect, h);
+  checkIdleFetches(name, frames);
   TEST_ASSERT_TRUE(machine->game_started);
 #endif
 }
 
 static void test_tutankhm(void) {
-  check<tutankhm>("tutankhm", nullptr, 6000, false, 0x86bda424);
-  check<tutankhm>("tutankhm", nullptr, 12000, true, 0x83ac29f9);
+  check<tutankhm>("tutankhm", nullptr, 6000, false, 0x2796830a);
+  check<tutankhm>("tutankhm", nullptr, 12000, true, 0x15b5700c);
+}
+
+#include "../audio_trace.h"
+
+// rendered audio, recorded before the shared Konami sound board
+static void test_audio(void) {
+  boot<tutankhm>(nullptr);
+  checkAudio("tutankhm", machine, keys, 0x4633c2cd);
+}
+
+// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer: after the audio
+// run the filters were set at least once.
+static void test_filters(void) {
+  uint32_t audible;
+  boot<tutankhm>(nullptr);
+  audioHash(machine, keys, 0, 3000, audible);
+  TEST_ASSERT_TRUE(static_cast<tutankhm *>(machine)->sound.filterOn);
+}
+
+// Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.
+static void test_audio_in_range(void) {
+  boot<tutankhm>(nullptr);
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys));
 }
 
 #ifdef LED_PIN
@@ -184,6 +219,9 @@ int main(int, char **) {
   UNITY_BEGIN();
 #ifdef HAVE_ROM
   RUN_TEST(test_tutankhm);
+  RUN_TEST(test_audio);
+  RUN_TEST(test_filters);
+  RUN_TEST(test_audio_in_range);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif

@@ -9,8 +9,19 @@
 #include "turtles_tilemap.h"
 #include "turtles_cmap.h"
 
-turtles::turtles()
-  : turtles_audio_rom(turtles_audio_rom_blob),
+// Wait loops of the sound program, as scramble's (pass 48 cycles, read 18 in):
+//   0296: ld a,0f; out (40),a; in a,(80); and 80; jr nz,0296
+//   02a0: ld a,0f; out (40),a; in a,(80); and 80; jr z,02a0
+static const KonamiSound::IdleLoops TURTLES_IDLE = {
+  {0x0296, 48, 18, 0x80, KonamiSound::STAY_SET, 0},
+  {0x02a0, 48, 18, 0x80, KonamiSound::STAY_CLEAR, 0},
+};
+
+turtles::turtles() : turtles(TURTLES_IDLE) {}
+
+turtles::turtles(const KonamiSound::IdleLoops &soundIdle)
+  : scramble(soundIdle),
+    turtles_audio_rom(turtles_audio_rom_blob),
     turtles_main_rom(turtles_main_rom_blob),
     turtles_spritemap(turtles_spritemap_blob),
     turtles_tilemap(turtles_tilemap_blob) {}
@@ -44,17 +55,15 @@ void turtles::mapRam() {
 
 void turtles::run_frame(void) {
   // Turtles runs ~5% faster than MAME with base INST_PER_FRAME=1250 (display targets
-  // 16ms=62.5Hz vs hardware's 60.606Hz). Reduce iterations to compensate.
+  // 16ms=62.5Hz vs hardware's 60.606Hz). Reduce main CPU iterations to compensate;
+  // the sound CPU runs KonamiSound::FRAME_CYCLES whatever the pass count.
   static constexpr int TURTLES_IPF = 1150;
+  sound.beginFrame(TURTLES_IPF);
   for(int i = 0; i < TURTLES_IPF; i++) {
     selectCpu(0, maps[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]); StepZ80(&cpu[0]);
-    selectCpu(1, maps[1]); StepZ80(&cpu[1]); snd_icnt++; StepZ80(&cpu[1]); snd_icnt++;
-
-    if((snd_irq_state & 0x08) && (cpu[1].IFF & IFF_1)) {
-      IntZ80(&cpu[1], INT_RST38);
-      snd_irq_state = 0;
-    }
+    selectCpu(1, maps[1]); sound.run(cpu[1]);
   }
+  sound.endFrame();
 
   if(irq_enable[0]) {
     selectCpu(0, maps[0]);
@@ -152,19 +161,20 @@ void turtles::ioWrite(unsigned short Addr, unsigned char Value) {
       unsigned char port = (Addr >> 4) & 3;
       switch (port) {
         case 0: // Port A = sound latch
-          sound_latch = Value;
+          sound.latch(Value);
           return;
         case 1: // Port B = IRQ trigger to audio CPU
-          if ((Value & 0x08) && !snd_irq_last)
-            snd_irq_state = Value;
-          snd_irq_last = Value & 0x08;
+          sound.irq(Value & 0x08);
           return;
         default:
           return;
       }
     }
   }
-  // audio CPU: only its filters at 0x9000 are left, ignored
+  else {
+    // audio CPU: RC filter select
+    sound.wr(Addr, Value);
+  }
 }
 
 void turtles::prepare_frame(void) {

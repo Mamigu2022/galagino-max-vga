@@ -19,6 +19,10 @@
 #define private public
 #define protected public
 #include "../../src/machines/mappedZ80.cpp"
+#define Z80_TABLES_INCLUDED
+#include "../../src/emulation/z80_step.cpp"
+#include "../../src/machines/konami/konami_sound.cpp"
+#include "../konami_sound_state.h"
 #include "../../src/machines/pooyan/pooyan.cpp"
 #undef private
 #undef protected
@@ -53,7 +57,13 @@ static void tally(int k, unsigned short a) {
 #define PROBE(k)
 #endif
 extern "C" {
-unsigned char OpZ80_INL(unsigned short a) { PROBE(0); return machine->opZ80(a); }
+unsigned char OpZ80_INL(unsigned short a) {
+  PROBE(0);
+  if (machine->current_cpu == 1) {
+    countIdleFetch(a);
+  }
+  return machine->opZ80(a);
+}
 unsigned char OpPrefixZ80_INL(unsigned short a) { PROBE(1); return machine->opPrefixZ80(a); }
 unsigned char RdZ80(unsigned short a) { PROBE(1); return machine->rdZ80(a); }
 void WrZ80(unsigned short a, unsigned char v) { PROBE(2); machine->wrZ80(a, v); }
@@ -87,6 +97,8 @@ template <class M> static M *boot(const ArenaPlan *plan) {
   }
   M *m = new M();
   machine = m;
+  idleSound = &m->sound;
+  idleFetches = 0;
   machine->init(&input, frame_buffer, sprites, memory);
   machine->reset();
   machine->start();
@@ -118,15 +130,18 @@ template <class M> static uint32_t run(const ArenaPlan *plan, int frames, bool p
   }
   h = hash(h, memory, sizeof(memory));
   h = hash(h, m->snd_ram, sizeof(m->snd_ram));
-  h = hash(h, m->ay_addr, sizeof(m->ay_addr));
-  h = hash(h, m->ay_regs, sizeof(m->ay_regs));
+  const KonamiSound &s = m->sound;
+  h = hash(h, s.addr, sizeof(s.addr));
+  h = hash(h, s.regs, sizeof(s.regs));
   h = hash(h, &m->nmi_enable, sizeof(m->nmi_enable));
-  h = hash(h, &m->soundlatch, sizeof(m->soundlatch));
-  h = hash(h, &m->snd_irq_pending, sizeof(m->snd_irq_pending));
-  h = hash(h, &m->snd_irq_last, sizeof(m->snd_irq_last));
-  h = hash(h, &m->snd_icnt, sizeof(m->snd_icnt));
-  (void)m;
-  return hash(h, machine->soundregs, sizeof(machine->soundregs));
+  h = hash(h, &s.latchValue, sizeof(s.latchValue));
+  h = hash(h, &s.irqPending, sizeof(s.irqPending));
+  h = hash(h, &s.irqLast, sizeof(s.irqLast));
+  h = hash(h, &s.timerCycles, sizeof(s.timerCycles));
+  h = hash(h, &s.debt, sizeof(s.debt));
+  uint8_t soundregs[sizeof(machine->soundregs)];
+  oldSoundregs(s, soundregs, WITHOUT_PORTS);
+  return hash(h, soundregs, sizeof(soundregs));
 }
 
 template <class M>
@@ -155,13 +170,14 @@ static void check(const char *name, const ArenaPlan *plan, int frames, bool play
   shareTotal = shareMapped = 0;
 #endif
   TEST_ASSERT_EQUAL_HEX32(expect, h);
+  checkIdleFetches(name, frames);
   TEST_ASSERT_TRUE(machine->game_started);
 #endif
 }
 
 static void test_pooyan(void) {
-  check<pooyan>("pooyan", nullptr, 6000, false, 0x7247c0f7);
-  check<pooyan>("pooyan", nullptr, 12000, true, 0xdbf3719d);
+  check<pooyan>("pooyan", nullptr, 6000, false, 0x8e96b3ea);
+  check<pooyan>("pooyan", nullptr, 12000, true, 0xf2625779);
 }
 
 #include "../frame_trace.h"
@@ -170,6 +186,29 @@ static void test_pooyan(void) {
 static void test_frames(void) {
   boot<pooyan>(nullptr);
   checkFrames("pooyan", machine, frame_buffer, keys, 0x1b3ab974);
+}
+
+#include "../audio_trace.h"
+
+// rendered audio, recorded before the shared Konami sound board
+static void test_audio(void) {
+  boot<pooyan>(nullptr);
+  checkAudio("pooyan", machine, keys, 0xc3bc0287);
+}
+
+// The sound CPU's RC filter select (0x8000-0xffff) reaches the renderer: after the audio
+// run the filters were set at least once.
+static void test_filters(void) {
+  uint32_t audible;
+  boot<pooyan>(nullptr);
+  audioHash(machine, keys, 0, 3000, audible);
+  TEST_ASSERT_TRUE(static_cast<pooyan *>(machine)->sound.filterOn);
+}
+
+// Gameplay sound (explosions) stays below +-AUDIO_MAX: no sample wraps or clips.
+static void test_audio_in_range(void) {
+  boot<pooyan>(nullptr);
+  TEST_ASSERT_EQUAL(0, audioAtLimit(machine, keys));
 }
 
 #ifdef LED_PIN
@@ -188,6 +227,9 @@ int main(int, char **) {
 #ifdef HAVE_ROM
   RUN_TEST(test_pooyan);
   RUN_TEST(test_frames);
+  RUN_TEST(test_audio);
+  RUN_TEST(test_filters);
+  RUN_TEST(test_audio_in_range);
 #ifdef LED_PIN
   RUN_TEST(test_leds);
 #endif
