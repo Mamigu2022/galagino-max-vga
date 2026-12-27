@@ -82,23 +82,16 @@ uint8_t qbert::readIn4(unsigned int keys) {
 
 #ifdef LED_PIN
 // logo colors: title yellow, Q*bert orange and red
-static const CRGB QBERT_LED_YELLOW(0xdede00), QBERT_LED_ORANGE(0xc6712b), QBERT_LED_RED(0xef1021);
+static constexpr CRGB QBERT_LED_YELLOW(0xdede00), QBERT_LED_ORANGE(0xc6712b), QBERT_LED_RED(0xef1021);
 static constexpr uint8_t OUT_KNOCKER = 0x20;
 
-void qbert::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      QBERT_LED_YELLOW, QBERT_LED_ORANGE, QBERT_LED_RED, QBERT_LED_RED,
-      QBERT_LED_RED, QBERT_LED_ORANGE, QBERT_LED_YELLOW};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB qbert::MENU_LEDS[NUM_LEDS] = {
+    QBERT_LED_YELLOW, QBERT_LED_ORANGE, QBERT_LED_RED, QBERT_LED_RED,
+    QBERT_LED_RED, QBERT_LED_ORANGE, QBERT_LED_YELLOW};
 
 // red while the knocker (Q*bert falls off the pyramid) is driven
 void qbert::gameLeds(CRGB *leds) {
-  if (outputLatch & OUT_KNOCKER) {
-    fill_solid(leds, NUM_LEDS, QBERT_LED_RED);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, outputLatch & OUT_KNOCKER, QBERT_LED_RED, MENU_LEDS);
 }
 #endif
 

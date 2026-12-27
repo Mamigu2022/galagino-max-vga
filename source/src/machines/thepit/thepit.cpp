@@ -362,17 +362,14 @@ const Logo &thepit::logo(void) {
 
 #ifdef LED_PIN
 // logo colors, most frequent first (logos/thepit.png, quantized to 8)
-static const CRGB THEPIT_LED_1 = CRGB(0x242b4b);   // night sky blue
-static const CRGB THEPIT_LED_2 = CRGB(0xae2c1f);   // title red
-static const CRGB THEPIT_LED_3 = CRGB(0xa3705a);   // title outline tan
+static constexpr CRGB THEPIT_LED_1 = CRGB(0x242b4b);   // night sky blue
+static constexpr CRGB THEPIT_LED_2 = CRGB(0xae2c1f);   // title red
+static constexpr CRGB THEPIT_LED_3 = CRGB(0xa3705a);   // title outline tan
 
-void thepit::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-    THEPIT_LED_3, THEPIT_LED_2, THEPIT_LED_1, THEPIT_LED_1,
-    THEPIT_LED_1, THEPIT_LED_2, THEPIT_LED_3
-  };
-  memcpy(leds, menu_leds, sizeof(menu_leds));
-}
+const CRGB thepit::MENU_LEDS[NUM_LEDS] = {
+  THEPIT_LED_3, THEPIT_LED_2, THEPIT_LED_1, THEPIT_LED_1,
+  THEPIT_LED_1, THEPIT_LED_2, THEPIT_LED_3
+};
 
 // Logo colors; flash color 2 for a few frames on each sound command.
 void thepit::gameLeds(CRGB *leds) {
@@ -382,7 +379,7 @@ void thepit::gameLeds(CRGB *leds) {
   }
   last_latch = sound_latch;
 
-  menuLeds(leds);
+  ledShow(leds, MENU_LEDS);
   if (led_flash) {
     led_flash--;
     fill_solid(leds, NUM_LEDS, THEPIT_LED_2);

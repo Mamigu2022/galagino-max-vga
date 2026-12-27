@@ -23,25 +23,18 @@ const Logo &regulus::logo(void) {
 
 #ifdef LED_PIN
 // logo colors: yellow letters, orange and red outline
-static const CRGB REGULUS_LED_A = CRGB(0xffff68);
-static const CRGB REGULUS_LED_B = CRGB(0xf07020);
-static const CRGB REGULUS_LED_C = CRGB(0xf01000);
-static const CRGB REGULUS_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB REGULUS_LED_A = CRGB(0xffff68);
+static constexpr CRGB REGULUS_LED_B = CRGB(0xf07020);
+static constexpr CRGB REGULUS_LED_C = CRGB(0xf01000);
+static constexpr CRGB REGULUS_LED_HIT = CRGB(0xffffff);
 
-void regulus::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      REGULUS_LED_C, REGULUS_LED_B, REGULUS_LED_A, REGULUS_LED_A,
-      REGULUS_LED_A, REGULUS_LED_B, REGULUS_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB regulus::MENU_LEDS[NUM_LEDS] = {
+    REGULUS_LED_C, REGULUS_LED_B, REGULUS_LED_A, REGULUS_LED_A,
+    REGULUS_LED_A, REGULUS_LED_B, REGULUS_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void regulus::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, REGULUS_LED_HIT);
+  ledSolidIf(leds, collided(), REGULUS_LED_HIT, MENU_LEDS);
 }
 #endif
 

@@ -62,22 +62,15 @@ uint8_t shollow::read_input(uint8_t n) {
 
 #ifdef LED_PIN
 // logo colors (logos/shollow.png): red outline
-static const CRGB SHOLLOW_LED_RED(0xe03020), SHOLLOW_LED_DARK(0x401008);
+static constexpr CRGB SHOLLOW_LED_RED(0xe03020), SHOLLOW_LED_DARK(0x401008);
 
-void shollow::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      SHOLLOW_LED_DARK, SHOLLOW_LED_RED, SHOLLOW_LED_RED, SHOLLOW_LED_RED,
-      SHOLLOW_LED_RED, SHOLLOW_LED_RED, SHOLLOW_LED_DARK};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB shollow::MENU_LEDS[NUM_LEDS] = {
+    SHOLLOW_LED_DARK, SHOLLOW_LED_RED, SHOLLOW_LED_RED, SHOLLOW_LED_RED,
+    SHOLLOW_LED_RED, SHOLLOW_LED_RED, SHOLLOW_LED_DARK};
 
 // flash on each new sound command (shots, hits, wave events)
 void shollow::gameLeds(CRGB *leds) {
-  if (led_flash) {
-    fill_solid(leds, NUM_LEDS, SHOLLOW_LED_RED);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, led_flash, SHOLLOW_LED_RED, MENU_LEDS);
 }
 #endif
 

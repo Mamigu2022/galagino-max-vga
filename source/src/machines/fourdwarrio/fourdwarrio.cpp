@@ -28,25 +28,18 @@ const Logo &fourdwarrio::logo(void) {
 
 #ifdef LED_PIN
 // from logos/fourdwarrio.png: teal letters, cyan shade, dark blue edge
-static const CRGB FOURDWARRIO_LED_A = CRGB(0x00dca8);
-static const CRGB FOURDWARRIO_LED_B = CRGB(0x0b88b9);
-static const CRGB FOURDWARRIO_LED_C = CRGB(0x000094);
-static const CRGB FOURDWARRIO_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB FOURDWARRIO_LED_A = CRGB(0x00dca8);
+static constexpr CRGB FOURDWARRIO_LED_B = CRGB(0x0b88b9);
+static constexpr CRGB FOURDWARRIO_LED_C = CRGB(0x000094);
+static constexpr CRGB FOURDWARRIO_LED_HIT = CRGB(0xffffff);
 
-void fourdwarrio::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      FOURDWARRIO_LED_C, FOURDWARRIO_LED_B, FOURDWARRIO_LED_A, FOURDWARRIO_LED_A,
-      FOURDWARRIO_LED_A, FOURDWARRIO_LED_B, FOURDWARRIO_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB fourdwarrio::MENU_LEDS[NUM_LEDS] = {
+    FOURDWARRIO_LED_C, FOURDWARRIO_LED_B, FOURDWARRIO_LED_A, FOURDWARRIO_LED_A,
+    FOURDWARRIO_LED_A, FOURDWARRIO_LED_B, FOURDWARRIO_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void fourdwarrio::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, FOURDWARRIO_LED_HIT);
+  ledSolidIf(leds, collided(), FOURDWARRIO_LED_HIT, MENU_LEDS);
 }
 #endif
 

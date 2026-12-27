@@ -32,34 +32,23 @@ const Logo &baluba::logo(void) {
 
 #ifdef LED_PIN
 // colors taken from the logo
-static const CRGB BALUBA_OLIVE = CRGB(0x666600);
-static const CRGB BALUBA_KHAKI = CRGB(0xbbbb77);
-static const CRGB BALUBA_GREEN = CRGB(0x77ff77);
-static const CRGB BALUBA_CREAM = CRGB(0xffffbb);
+static constexpr CRGB BALUBA_OLIVE = CRGB(0x666600);
+static constexpr CRGB BALUBA_KHAKI = CRGB(0xbbbb77);
+static constexpr CRGB BALUBA_GREEN = CRGB(0x77ff77);
+static constexpr CRGB BALUBA_CREAM = CRGB(0xffffbb);
 
 // light running back and forth over the olive base
 void baluba::gameLeds(CRGB *leds) {
-  static char sub_cnt = 0;
-  if (sub_cnt++ != 32) {
-    return;
-  }
-  sub_cnt = 0;
-
-  static char led = 0;
-  char il = (led < NUM_LEDS) ? led : ((2 * NUM_LEDS - 2) - led);
-  for (char c = 0; c < NUM_LEDS; c++) {
-    leds[c] = (c == il) ? BALUBA_GREEN : BALUBA_OLIVE;
-  }
-  led = (led + 1) % (2 * NUM_LEDS - 2);
+  static constexpr LedDotFx DOT = {33, LedPath::BOUNCE, BALUBA_GREEN, LED_BLACK,
+                                   {BALUBA_OLIVE, BALUBA_OLIVE, BALUBA_OLIVE, BALUBA_OLIVE,
+                                    BALUBA_OLIVE, BALUBA_OLIVE, BALUBA_OLIVE}};
+  ledDot(leds, led_state, DOT);
 }
 
-void baluba::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[7] = {
-    BALUBA_OLIVE, BALUBA_KHAKI, BALUBA_GREEN, BALUBA_CREAM,
-    BALUBA_GREEN, BALUBA_KHAKI, BALUBA_OLIVE
-  };
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB baluba::MENU_LEDS[NUM_LEDS] = {
+  BALUBA_OLIVE, BALUBA_KHAKI, BALUBA_GREEN, BALUBA_CREAM,
+  BALUBA_GREEN, BALUBA_KHAKI, BALUBA_OLIVE
+};
 #endif
 
 #endif // GAME_BALUBA

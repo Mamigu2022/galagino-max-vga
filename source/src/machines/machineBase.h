@@ -22,19 +22,7 @@
 #include "../emulation/logo.h"
 #include "../emulation/audio_mix.h"
 
-#ifdef LED_PIN
-#include "../hal/led_color.h"
-#define NUM_LEDS  7
-
-#define LED_BLACK    CRGB::Black
-#define LED_RED      CRGB::Red
-#define LED_GREEN    CRGB::Green
-#define LED_BLUE     CRGB::Blue
-#define LED_YELLOW   CRGB::Yellow
-#define LED_MAGENTA  CRGB::Magenta
-#define LED_CYAN     CRGB::Cyan
-#define LED_WHITE    CRGB::White
-#endif
+#include "../emulation/led_fx.h"
 
 #define RAMSIZE     16384 // max usage is Xevious with 16384
 
@@ -269,14 +257,8 @@ public:
     virtual void renderAudio(int16_t *out, int n) { memset(out, 0, n * sizeof(*out)); }
 
 #ifdef LED_PIN
-    // Static: menu preview runs before any machine instance exists.
-    static void defaultMenuLeds(CRGB *leds) {
-      static const CRGB black[NUM_LEDS] = { LED_BLACK, LED_BLACK, LED_BLACK, LED_BLACK, LED_BLACK, LED_BLACK, LED_BLACK };
-      memcpy(leds, black, sizeof(black));
-    }
-
     // Only read from the running machine, so it can stay virtual.
-    virtual void gameLeds(CRGB *leds) { defaultMenuLeds(leds); }
+    virtual void gameLeds(CRGB *leds) { fill_solid(leds, NUM_LEDS, LED_BLACK); }
 #endif
     char game_started;	
     unsigned char soundregs[80];
@@ -296,6 +278,9 @@ protected:
     sprite_S *sprite;
     unsigned short *frame_buffer;
     unsigned char *memory;
+#ifdef LED_PIN
+    LedState led_state = {};  // gameLeds() effects
+#endif
 };
 
 // Per-title data for the menu. No instance exists until create().
@@ -307,7 +292,8 @@ struct machineInfo {
   machineBase *(*create)();
   const Logo &(*logo)();
 #ifdef LED_PIN
-  void (*menuLeds)(CRGB *leds);
+  // menu colors: NUM_LEDS, the menu shows them before any machine instance exists
+  const CRGB *menuLeds;
 #endif
   uint8_t type;
   // reserved Arena bytes per block (romconv plan), nullptr: none
@@ -318,21 +304,6 @@ struct machineInfo {
 #endif
 };
 
-#ifdef LED_PIN
-// gameLeds(): blink color while FIRE is held, else the menu colors.
-// noinline: one copy for all games.
-inline void __attribute__((noinline)) fireBlinkLeds(CRGB *leds, Input *input, uint8_t &frame,
-                                                    const CRGB &color, void (*menu)(CRGB *)) {
-  if (!(input->buttons_get() & BUTTON_FIRE)) {
-    menu(leds);
-    return;
-  }
-  static const uint8_t BLINK = 4;  // frames per phase
-  frame++;
-  const CRGB c = (frame & BLINK) ? color : CRGB(CRGB::Black);
-  for (int i = 0; i < NUM_LEDS; i++) leds[i] = c;
-}
-#endif
 
 // machines.h entry tail: the bundle field exists only in ASSETS_REMOTE builds
 #ifdef ASSETS_REMOTE

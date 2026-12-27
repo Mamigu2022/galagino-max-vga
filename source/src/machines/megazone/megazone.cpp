@@ -379,24 +379,15 @@ void GAME_IRAM megazone::drawSprite(short row, const uint8_t *s) {
 
 #ifdef LED_PIN
 // logo colors (logos/megazone.png): blue letters, dark blue shade
-static const CRGB MEGAZONE_LED_A(0x4080c0), MEGAZONE_LED_B(0x1b265b);
+static constexpr CRGB MEGAZONE_LED_A(0x4080c0), MEGAZONE_LED_B(0x1b265b);
 
-void megazone::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      MEGAZONE_LED_B, MEGAZONE_LED_A, MEGAZONE_LED_A, MEGAZONE_LED_A,
-      MEGAZONE_LED_A, MEGAZONE_LED_A, MEGAZONE_LED_B};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB megazone::MENU_LEDS[NUM_LEDS] = {
+    MEGAZONE_LED_B, MEGAZONE_LED_A, MEGAZONE_LED_A, MEGAZONE_LED_A,
+    MEGAZONE_LED_A, MEGAZONE_LED_A, MEGAZONE_LED_B};
 
 // bright while FIRE is held
 void megazone::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & BUTTON_FIRE) {
-    for (int i = 0; i < NUM_LEDS; i++) {
-      leds[i] = MEGAZONE_LED_A;
-    }
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & BUTTON_FIRE, MEGAZONE_LED_A, MENU_LEDS);
 }
 #endif
 

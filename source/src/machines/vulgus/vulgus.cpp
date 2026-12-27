@@ -273,24 +273,17 @@ void GAME_IRAM vulgus::blit_sprite(short row, int code, uint8_t color, int sx, i
 
 #ifdef LED_PIN
 // from logos/vulgus.png: blue letters, light blue highlight, dark red shade
-static const CRGB VULGUS_LED_A = CRGB(0x09a7f8);
-static const CRGB VULGUS_LED_B = CRGB(0xa3ccde);
-static const CRGB VULGUS_LED_C = CRGB(0x682f47);
+static constexpr CRGB VULGUS_LED_A = CRGB(0x09a7f8);
+static constexpr CRGB VULGUS_LED_B = CRGB(0xa3ccde);
+static constexpr CRGB VULGUS_LED_C = CRGB(0x682f47);
 
-void vulgus::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      VULGUS_LED_C, VULGUS_LED_A, VULGUS_LED_B, VULGUS_LED_A,
-      VULGUS_LED_B, VULGUS_LED_A, VULGUS_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB vulgus::MENU_LEDS[NUM_LEDS] = {
+    VULGUS_LED_C, VULGUS_LED_A, VULGUS_LED_B, VULGUS_LED_A,
+    VULGUS_LED_B, VULGUS_LED_A, VULGUS_LED_C};
 
 // bomb key flashes white, else the menu colors
 void vulgus::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & BUTTON_START) {
-    fill_solid(leds, NUM_LEDS, CRGB(0xffffff));
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & BUTTON_START, CRGB(0xffffff), MENU_LEDS);
 }
 #endif
 

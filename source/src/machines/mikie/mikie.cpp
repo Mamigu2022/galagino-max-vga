@@ -308,24 +308,17 @@ void GAME_IRAM mikie::blit_sprite(short row, const uint8_t *s, uint32_t front) {
 
 #ifdef LED_PIN
 // from logos/mikie.png: purple and light blue letters, red heart
-static const CRGB MIKIE_LED_A = CRGB(0x94cbec);
-static const CRGB MIKIE_LED_B = CRGB(0x8061a6);
-static const CRGB MIKIE_LED_C = CRGB(0x8d1d32);
+static constexpr CRGB MIKIE_LED_A = CRGB(0x94cbec);
+static constexpr CRGB MIKIE_LED_B = CRGB(0x8061a6);
+static constexpr CRGB MIKIE_LED_C = CRGB(0x8d1d32);
 
-void mikie::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      MIKIE_LED_C, MIKIE_LED_B, MIKIE_LED_A, MIKIE_LED_A,
-      MIKIE_LED_A, MIKIE_LED_B, MIKIE_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB mikie::MENU_LEDS[NUM_LEDS] = {
+    MIKIE_LED_C, MIKIE_LED_B, MIKIE_LED_A, MIKIE_LED_A,
+    MIKIE_LED_A, MIKIE_LED_B, MIKIE_LED_C};
 
 // heart red while a button is held, else the menu colors
 void mikie::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & (BUTTON_FIRE | BUTTON_START)) {
-    fill_solid(leds, NUM_LEDS, MIKIE_LED_C);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & (BUTTON_FIRE | BUTTON_START), MIKIE_LED_C, MENU_LEDS);
 }
 #endif
 

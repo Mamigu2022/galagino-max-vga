@@ -47,20 +47,17 @@ const Logo &mrgoemon::logo(void) {
 
 #ifdef LED_PIN
 // from logos/mrgoemon.png: red letters, cream shadow, dark red
-static const CRGB MRGOEMON_LED_RED = CRGB(0xd61e1e);
-static const CRGB MRGOEMON_LED_CREAM = CRGB(0xf5e491);
-static const CRGB MRGOEMON_LED_DARK = CRGB(0x74161a);
+static constexpr CRGB MRGOEMON_LED_RED = CRGB(0xd61e1e);
+static constexpr CRGB MRGOEMON_LED_CREAM = CRGB(0xf5e491);
+static constexpr CRGB MRGOEMON_LED_DARK = CRGB(0x74161a);
 
-void mrgoemon::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      MRGOEMON_LED_DARK, MRGOEMON_LED_RED, MRGOEMON_LED_CREAM, MRGOEMON_LED_CREAM,
-      MRGOEMON_LED_CREAM, MRGOEMON_LED_RED, MRGOEMON_LED_DARK};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB mrgoemon::MENU_LEDS[NUM_LEDS] = {
+    MRGOEMON_LED_DARK, MRGOEMON_LED_RED, MRGOEMON_LED_CREAM, MRGOEMON_LED_CREAM,
+    MRGOEMON_LED_CREAM, MRGOEMON_LED_RED, MRGOEMON_LED_DARK};
 
 // blink red while the pipe (FIRE) is held, else the menu colors
 void mrgoemon::gameLeds(CRGB *leds) {
-  fireBlinkLeds(leds, input, led_frame, MRGOEMON_LED_RED, menuLeds);
+  ledBlinkIf(leds, led_state, input->buttons_get() & BUTTON_FIRE, MRGOEMON_LED_RED, MENU_LEDS);
 }
 #endif
 

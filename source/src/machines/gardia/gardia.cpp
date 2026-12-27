@@ -31,25 +31,18 @@ const Logo &gardia::logo(void) {
 
 #ifdef LED_PIN
 // from logos/gardia.png: pale yellow letters, grey shade
-static const CRGB GARDIA_LED_A = CRGB(0xf4f4bf);
-static const CRGB GARDIA_LED_B = CRGB(0xccd3c0);
-static const CRGB GARDIA_LED_C = CRGB(0x888f8b);
-static const CRGB GARDIA_LED_HIT = CRGB(0xff4000);
+static constexpr CRGB GARDIA_LED_A = CRGB(0xf4f4bf);
+static constexpr CRGB GARDIA_LED_B = CRGB(0xccd3c0);
+static constexpr CRGB GARDIA_LED_C = CRGB(0x888f8b);
+static constexpr CRGB GARDIA_LED_HIT = CRGB(0xff4000);
 
-void gardia::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      GARDIA_LED_C, GARDIA_LED_B, GARDIA_LED_A, GARDIA_LED_A,
-      GARDIA_LED_A, GARDIA_LED_B, GARDIA_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB gardia::MENU_LEDS[NUM_LEDS] = {
+    GARDIA_LED_C, GARDIA_LED_B, GARDIA_LED_A, GARDIA_LED_A,
+    GARDIA_LED_A, GARDIA_LED_B, GARDIA_LED_C};
 
 // orange while the collision hardware reports a hit, else the menu colors
 void gardia::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, GARDIA_LED_HIT);
+  ledSolidIf(leds, collided(), GARDIA_LED_HIT, MENU_LEDS);
 }
 #endif
 

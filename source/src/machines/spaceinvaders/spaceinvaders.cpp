@@ -242,23 +242,13 @@ const Logo &spaceinvaders::logo(void) {
 #ifdef LED_PIN
 void spaceinvaders::gameLeds(CRGB *leds) {
   // Alternating green/white pattern with animation
-  static char sub_cnt = 0;
-  if(sub_cnt++ == 32) {
-    sub_cnt = 0;
-    static char led = 0;
-    char il = (led < NUM_LEDS) ? led : ((2 * NUM_LEDS - 2) - led);
-    for(char c = 0; c < NUM_LEDS; c++) {
-      if(c == il) leds[c] = LED_WHITE;
-      else        leds[c] = LED_GREEN;
-    }
-    led = (led + 1) % (2 * NUM_LEDS - 2);
-  }
+  static constexpr LedDotFx DOT = {33, LedPath::BOUNCE, LED_WHITE, LED_BLACK,
+                                   {LED_GREEN, LED_GREEN, LED_GREEN, LED_GREEN,
+                                    LED_GREEN, LED_GREEN, LED_GREEN}};
+  ledDot(leds, led_state, DOT);
 }
 
-void spaceinvaders::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[7] = {LED_GREEN, LED_WHITE, LED_GREEN, LED_WHITE, LED_GREEN, LED_WHITE, LED_GREEN};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB spaceinvaders::MENU_LEDS[NUM_LEDS] = {LED_GREEN, LED_WHITE, LED_GREEN, LED_WHITE, LED_GREEN, LED_WHITE, LED_GREEN};
 #endif
 
 #endif // GAME_SPACEINVADERS

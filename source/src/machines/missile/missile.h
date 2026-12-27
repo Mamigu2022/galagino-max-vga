@@ -36,7 +36,7 @@ public:
   const int renderBuffer() override { return missile_video::OUT_WIDTH * 2 * 8; }
   static const Logo &logo() { return missile_logo; }
 #ifdef LED_PIN
-  static void menuLeds(CRGB *leds);
+  static const CRGB MENU_LEDS[NUM_LEDS];
   void gameLeds(CRGB *leds) override;
 #endif
 
@@ -83,7 +83,6 @@ private:
   uint32_t random_base = 0;         // cpu_clock() when SKCTL left reset
   uint8_t allpot = 0;               // ALLPOT latch, read back while in reset
   bool in_vblank = false;
-  uint8_t led_frame = 0;            // gameLeds() animation counter
 
   // palette as of vblank end (line 24), see seqlock.h. VRAM is 16 KB and stays live.
   struct VideoState {

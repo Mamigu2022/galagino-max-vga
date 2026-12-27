@@ -393,23 +393,16 @@ void tapper::renderAudio(int16_t *out, int n) {
 
 #ifdef LED_PIN
 // logo colors (quantized logos/tapper.png): red, orange, foam, dark orange
-static const CRGB TAPPER_LED_RED(0x920000), TAPPER_LED_ORANGE(0xfd940e);
-static const CRGB TAPPER_LED_FOAM(0xfbead4), TAPPER_LED_DARK(0xcd5a20);
+static constexpr CRGB TAPPER_LED_RED(0x920000), TAPPER_LED_ORANGE(0xfd940e);
+static constexpr CRGB TAPPER_LED_FOAM(0xfbead4), TAPPER_LED_DARK(0xcd5a20);
 
-void tapper::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      TAPPER_LED_RED, TAPPER_LED_DARK, TAPPER_LED_ORANGE, TAPPER_LED_FOAM,
-      TAPPER_LED_ORANGE, TAPPER_LED_DARK, TAPPER_LED_RED};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB tapper::MENU_LEDS[NUM_LEDS] = {
+    TAPPER_LED_RED, TAPPER_LED_DARK, TAPPER_LED_ORANGE, TAPPER_LED_FOAM,
+    TAPPER_LED_ORANGE, TAPPER_LED_DARK, TAPPER_LED_RED};
 
 // orange flash on each new sound command (mugs, customers, misses)
 void tapper::gameLeds(CRGB *leds) {
-  if (led_flash) {
-    fill_solid(leds, NUM_LEDS, TAPPER_LED_ORANGE);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, led_flash, TAPPER_LED_ORANGE, MENU_LEDS);
 }
 #endif
 

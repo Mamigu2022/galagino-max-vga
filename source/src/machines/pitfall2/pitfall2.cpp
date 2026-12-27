@@ -28,25 +28,18 @@ const Logo &pitfall2::logo(void) {
 
 #ifdef LED_PIN
 // from logos/pitfall2.png: orange letters, dark red outline
-static const CRGB PITFALL2_LED_A = CRGB(0xffaa00);
-static const CRGB PITFALL2_LED_B = CRGB(0xde7e00);
-static const CRGB PITFALL2_LED_C = CRGB(0x961e00);
-static const CRGB PITFALL2_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB PITFALL2_LED_A = CRGB(0xffaa00);
+static constexpr CRGB PITFALL2_LED_B = CRGB(0xde7e00);
+static constexpr CRGB PITFALL2_LED_C = CRGB(0x961e00);
+static constexpr CRGB PITFALL2_LED_HIT = CRGB(0xffffff);
 
-void pitfall2::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      PITFALL2_LED_C, PITFALL2_LED_B, PITFALL2_LED_A, PITFALL2_LED_A,
-      PITFALL2_LED_A, PITFALL2_LED_B, PITFALL2_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB pitfall2::MENU_LEDS[NUM_LEDS] = {
+    PITFALL2_LED_C, PITFALL2_LED_B, PITFALL2_LED_A, PITFALL2_LED_A,
+    PITFALL2_LED_A, PITFALL2_LED_B, PITFALL2_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void pitfall2::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, PITFALL2_LED_HIT);
+  ledSolidIf(leds, collided(), PITFALL2_LED_HIT, MENU_LEDS);
 }
 #endif
 

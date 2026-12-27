@@ -34,25 +34,18 @@ const Logo &tokisens::logo(void) {
 
 #ifdef LED_PIN
 // from logos/tokisens.png: tan letters, brown shade, green subtitle
-static const CRGB TOKISENS_LED_A = CRGB(0xf1d28f);
-static const CRGB TOKISENS_LED_B = CRGB(0xae8f43);
-static const CRGB TOKISENS_LED_C = CRGB(0x624300);
-static const CRGB TOKISENS_LED_HIT = CRGB(0x8fae43);
+static constexpr CRGB TOKISENS_LED_A = CRGB(0xf1d28f);
+static constexpr CRGB TOKISENS_LED_B = CRGB(0xae8f43);
+static constexpr CRGB TOKISENS_LED_C = CRGB(0x624300);
+static constexpr CRGB TOKISENS_LED_HIT = CRGB(0x8fae43);
 
-void tokisens::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      TOKISENS_LED_C, TOKISENS_LED_B, TOKISENS_LED_A, TOKISENS_LED_A,
-      TOKISENS_LED_A, TOKISENS_LED_B, TOKISENS_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB tokisens::MENU_LEDS[NUM_LEDS] = {
+    TOKISENS_LED_C, TOKISENS_LED_B, TOKISENS_LED_A, TOKISENS_LED_A,
+    TOKISENS_LED_A, TOKISENS_LED_B, TOKISENS_LED_C};
 
 // green while the collision hardware reports a hit, else the menu colors
 void tokisens::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, TOKISENS_LED_HIT);
+  ledSolidIf(leds, collided(), TOKISENS_LED_HIT, MENU_LEDS);
 }
 #endif
 

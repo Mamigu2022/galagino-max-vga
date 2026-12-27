@@ -18,16 +18,13 @@ const Logo &sxevious::logo(void) {
 
 #ifdef LED_PIN
 // from logos/sxevious.png: cyan and blue letters, red shade
-static const CRGB SXEVIOUS_LED_A = CRGB(0x33c5e4);
-static const CRGB SXEVIOUS_LED_B = CRGB(0x187ff7);
-static const CRGB SXEVIOUS_LED_C = CRGB(0x9d010e);
+static constexpr CRGB SXEVIOUS_LED_A = CRGB(0x33c5e4);
+static constexpr CRGB SXEVIOUS_LED_B = CRGB(0x187ff7);
+static constexpr CRGB SXEVIOUS_LED_C = CRGB(0x9d010e);
 
-void sxevious::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      SXEVIOUS_LED_C, SXEVIOUS_LED_B, SXEVIOUS_LED_A, SXEVIOUS_LED_A,
-      SXEVIOUS_LED_A, SXEVIOUS_LED_B, SXEVIOUS_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB sxevious::MENU_LEDS[NUM_LEDS] = {
+    SXEVIOUS_LED_C, SXEVIOUS_LED_B, SXEVIOUS_LED_A, SXEVIOUS_LED_A,
+    SXEVIOUS_LED_A, SXEVIOUS_LED_B, SXEVIOUS_LED_C};
 #endif
 
 #endif // GAME_SXEVIOUS

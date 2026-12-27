@@ -25,25 +25,18 @@ const Logo &swat::logo(void) {
 
 #ifdef LED_PIN
 // logo colors: title cyan and magenta, gold frame
-static const CRGB SWAT_LED_A = CRGB(0x48e7f6);
-static const CRGB SWAT_LED_B = CRGB(0x9100b6);
-static const CRGB SWAT_LED_C = CRGB(0xdccd7f);
-static const CRGB SWAT_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB SWAT_LED_A = CRGB(0x48e7f6);
+static constexpr CRGB SWAT_LED_B = CRGB(0x9100b6);
+static constexpr CRGB SWAT_LED_C = CRGB(0xdccd7f);
+static constexpr CRGB SWAT_LED_HIT = CRGB(0xffffff);
 
-void swat::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      SWAT_LED_C, SWAT_LED_B, SWAT_LED_A, SWAT_LED_A,
-      SWAT_LED_A, SWAT_LED_B, SWAT_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB swat::MENU_LEDS[NUM_LEDS] = {
+    SWAT_LED_C, SWAT_LED_B, SWAT_LED_A, SWAT_LED_A,
+    SWAT_LED_A, SWAT_LED_B, SWAT_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void swat::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, SWAT_LED_HIT);
+  ledSolidIf(leds, collided(), SWAT_LED_HIT, MENU_LEDS);
 }
 #endif
 

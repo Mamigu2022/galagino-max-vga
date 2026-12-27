@@ -401,22 +401,15 @@ void tron::renderAudio(int16_t *out, int n) {
 
 #ifdef LED_PIN
 // logo colors (quantized logos/tron.png): dark blue, silver, red
-static const CRGB TRON_LED_BLUE(0x000049), TRON_LED_SILVER(0xbeb0bc), TRON_LED_RED(0x910021);
+static constexpr CRGB TRON_LED_BLUE(0x000049), TRON_LED_SILVER(0xbeb0bc), TRON_LED_RED(0x910021);
 
-void tron::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      TRON_LED_BLUE, TRON_LED_RED, TRON_LED_SILVER, TRON_LED_SILVER,
-      TRON_LED_SILVER, TRON_LED_RED, TRON_LED_BLUE};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB tron::MENU_LEDS[NUM_LEDS] = {
+    TRON_LED_BLUE, TRON_LED_RED, TRON_LED_SILVER, TRON_LED_SILVER,
+    TRON_LED_SILVER, TRON_LED_RED, TRON_LED_BLUE};
 
 // red flash on each new sound command (shots, crashes, stage events)
 void tron::gameLeds(CRGB *leds) {
-  if (led_flash) {
-    fill_solid(leds, NUM_LEDS, TRON_LED_RED);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, led_flash, TRON_LED_RED, MENU_LEDS);
 }
 #endif
 

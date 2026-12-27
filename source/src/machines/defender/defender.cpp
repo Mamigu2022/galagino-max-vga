@@ -24,21 +24,12 @@ defender::defender()
 
 #ifdef LED_PIN
 // colors from logos/defender.png: red, yellow
-void defender::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = { CRGB(0xff0000), CRGB(0xffff00), CRGB(0xff0000),
-      CRGB(0xffff00), CRGB(0xff0000), CRGB(0xffff00), CRGB(0xff0000) };
-  memcpy(leds, menu_leds, sizeof(menu_leds));
-}
+const CRGB defender::MENU_LEDS[NUM_LEDS] = { CRGB(0xff0000), CRGB(0xffff00), CRGB(0xff0000),
+    CRGB(0xffff00), CRGB(0xff0000), CRGB(0xffff00), CRGB(0xff0000) };
 
 // white while a smart bomb fires, else the menu colors
 void defender::gameLeds(CRGB *leds) {
-  if (hw.smartBomb()) {
-    for (int i = 0; i < NUM_LEDS; i++) {
-      leds[i] = CRGB(0xffffff);
-    }
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, hw.smartBomb(), CRGB(0xffffff), MENU_LEDS);
 }
 #endif
 

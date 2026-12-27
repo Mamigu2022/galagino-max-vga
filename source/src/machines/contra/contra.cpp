@@ -563,22 +563,15 @@ void contra::renderAudio(int16_t *out, int n) {
 
 #ifdef LED_PIN
 // logo colors: red, rust, beige
-static const CRGB CONTRA_LED_RED(0xa50000), CONTRA_LED_RUST(0x843110), CONTRA_LED_BEIGE(0xb8ac91);
+static constexpr CRGB CONTRA_LED_RED(0xa50000), CONTRA_LED_RUST(0x843110), CONTRA_LED_BEIGE(0xb8ac91);
 
-void contra::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      CONTRA_LED_BEIGE, CONTRA_LED_RUST, CONTRA_LED_RED, CONTRA_LED_RED,
-      CONTRA_LED_RED, CONTRA_LED_RUST, CONTRA_LED_BEIGE};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB contra::MENU_LEDS[NUM_LEDS] = {
+    CONTRA_LED_BEIGE, CONTRA_LED_RUST, CONTRA_LED_RED, CONTRA_LED_RED,
+    CONTRA_LED_RED, CONTRA_LED_RUST, CONTRA_LED_BEIGE};
 
 // red while FIRE is held
 void contra::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & BUTTON_FIRE) {
-    fill_solid(leds, NUM_LEDS, CONTRA_LED_RED);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & BUTTON_FIRE, CONTRA_LED_RED, MENU_LEDS);
 }
 #endif
 

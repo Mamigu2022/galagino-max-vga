@@ -21,24 +21,17 @@ const Logo &starjack::logo(void) {
 
 #ifdef LED_PIN
 // logo colors: cyan "JACKER", white "STAR", dark cyan
-static const CRGB STARJACK_LED_CYAN = CRGB(0x00c8dc);
-static const CRGB STARJACK_LED_WHITE = CRGB(0xffffff);
-static const CRGB STARJACK_LED_DARK = CRGB(0x0098a8);
+static constexpr CRGB STARJACK_LED_CYAN = CRGB(0x00c8dc);
+static constexpr CRGB STARJACK_LED_WHITE = CRGB(0xffffff);
+static constexpr CRGB STARJACK_LED_DARK = CRGB(0x0098a8);
 
-void starjack::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      STARJACK_LED_DARK, STARJACK_LED_CYAN, STARJACK_LED_CYAN, STARJACK_LED_WHITE,
-      STARJACK_LED_CYAN, STARJACK_LED_CYAN, STARJACK_LED_DARK};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB starjack::MENU_LEDS[NUM_LEDS] = {
+    STARJACK_LED_DARK, STARJACK_LED_CYAN, STARJACK_LED_CYAN, STARJACK_LED_WHITE,
+    STARJACK_LED_CYAN, STARJACK_LED_CYAN, STARJACK_LED_DARK};
 
 // white while the collision hardware reports a hit, else the menu colors
 void starjack::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, STARJACK_LED_WHITE);
+  ledSolidIf(leds, collided(), STARJACK_LED_WHITE, MENU_LEDS);
 }
 #endif
 

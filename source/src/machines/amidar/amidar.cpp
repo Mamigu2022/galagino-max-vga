@@ -141,21 +141,13 @@ const Logo &amidar::logo(void) {
 
 #ifdef LED_PIN
 void amidar::gameLeds(CRGB *leds) {
-  static char sub_cnt = 0;
-  if (sub_cnt++ == 12) {
-    sub_cnt = 0;
-    static char pos = 0;
-    for (char c = 0; c < NUM_LEDS; c++) {
-      leds[c] = (c == pos) ? LED_YELLOW : ((c % 2 == 0) ? LED_RED : LED_BLACK);
-    }
-    pos = (pos + 1) % NUM_LEDS;
-  }
+  static constexpr LedDotFx DOT = {13, LedPath::WRAP, LED_YELLOW, LED_BLACK,
+                                   {LED_RED, LED_BLACK, LED_RED, LED_BLACK,
+                                    LED_RED, LED_BLACK, LED_RED}};
+  ledDot(leds, led_state, DOT);
 }
 
-void amidar::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[7] = {LED_RED, LED_YELLOW, LED_RED, LED_WHITE, LED_RED, LED_YELLOW, LED_RED};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB amidar::MENU_LEDS[NUM_LEDS] = {LED_RED, LED_YELLOW, LED_RED, LED_WHITE, LED_RED, LED_YELLOW, LED_RED};
 #endif
 
 #endif // GAME_AMIDAR

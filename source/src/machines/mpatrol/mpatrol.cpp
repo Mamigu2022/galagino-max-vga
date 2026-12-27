@@ -346,24 +346,16 @@ void mpatrol::render_row(short row) {
 
 #ifdef LED_PIN
 // logo colors: yellow title, green hills, orange ground
-static const CRGB MPATROL_LED_A(0xfdd801), MPATROL_LED_B(0x28a03c), MPATROL_LED_C(0xe6965a);
-static const uint8_t FIRE_BLINK = 4; // frames per blink phase
+static constexpr CRGB MPATROL_LED_A(0xfdd801), MPATROL_LED_B(0x28a03c), MPATROL_LED_C(0xe6965a);
 
-void mpatrol::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      MPATROL_LED_A, MPATROL_LED_B, MPATROL_LED_C, MPATROL_LED_C,
-      MPATROL_LED_C, MPATROL_LED_B, MPATROL_LED_A};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB mpatrol::MENU_LEDS[NUM_LEDS] = {
+    MPATROL_LED_A, MPATROL_LED_B, MPATROL_LED_C, MPATROL_LED_C,
+    MPATROL_LED_C, MPATROL_LED_B, MPATROL_LED_A};
 
 // blink the first logo color while FIRE is held, else the menu colors
 void mpatrol::gameLeds(CRGB *leds) {
-  if (!(input->buttons_get() & BUTTON_FIRE)) {
-    menuLeds(leds);
-    return;
-  }
-  led_frame++;
-  fill_solid(leds, NUM_LEDS, (led_frame & FIRE_BLINK) ? MPATROL_LED_A : CRGB::Black);
+  ledBlinkIf(leds, led_state, input->buttons_get() & BUTTON_FIRE, MPATROL_LED_A,
+             MENU_LEDS);
 }
 #endif
 

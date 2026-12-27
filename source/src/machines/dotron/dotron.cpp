@@ -415,23 +415,16 @@ void dotron::renderAudio(int16_t *out, int n) {
 
 #ifdef LED_PIN
 // logo colors (quantized logos/dotron.png): dark blue, light blue, magenta, purple
-static const CRGB DOTRON_LED_BLUE(0x00008d), DOTRON_LED_LIGHT(0xc7dafe);
-static const CRGB DOTRON_LED_MAGENTA(0xbb006d), DOTRON_LED_PURPLE(0x7f0065);
+static constexpr CRGB DOTRON_LED_BLUE(0x00008d), DOTRON_LED_LIGHT(0xc7dafe);
+static constexpr CRGB DOTRON_LED_MAGENTA(0xbb006d), DOTRON_LED_PURPLE(0x7f0065);
 
-void dotron::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      DOTRON_LED_BLUE, DOTRON_LED_LIGHT, DOTRON_LED_MAGENTA, DOTRON_LED_PURPLE,
-      DOTRON_LED_MAGENTA, DOTRON_LED_LIGHT, DOTRON_LED_BLUE};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB dotron::MENU_LEDS[NUM_LEDS] = {
+    DOTRON_LED_BLUE, DOTRON_LED_LIGHT, DOTRON_LED_MAGENTA, DOTRON_LED_PURPLE,
+    DOTRON_LED_MAGENTA, DOTRON_LED_LIGHT, DOTRON_LED_BLUE};
 
 // magenta flash on each new sound command (throws, hits, derez)
 void dotron::gameLeds(CRGB *leds) {
-  if (led_flash) {
-    fill_solid(leds, NUM_LEDS, DOTRON_LED_MAGENTA);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, led_flash, DOTRON_LED_MAGENTA, MENU_LEDS);
 }
 #endif
 

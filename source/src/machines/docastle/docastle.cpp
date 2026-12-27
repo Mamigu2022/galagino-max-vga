@@ -489,17 +489,14 @@ void docastle::renderAudio(int16_t *out, int n) {
 
 #ifdef LED_PIN
 // logo colors (quantized logos/docastle.png): red, blue, yellow, pale yellow
-static const CRGB DOCASTLE_LED_RED(0xd90008), DOCASTLE_LED_BLUE(0x0000fb);
-static const CRGB DOCASTLE_LED_YELLOW(0xffd67d), DOCASTLE_LED_PALE(0xffff8a);
+static constexpr CRGB DOCASTLE_LED_RED(0xd90008), DOCASTLE_LED_BLUE(0x0000fb);
+static constexpr CRGB DOCASTLE_LED_YELLOW(0xffd67d), DOCASTLE_LED_PALE(0xffff8a);
 
 static const uint8_t BLINK_FRAMES = 16;
 
-void docastle::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      DOCASTLE_LED_RED, DOCASTLE_LED_BLUE, DOCASTLE_LED_YELLOW, DOCASTLE_LED_PALE,
-      DOCASTLE_LED_YELLOW, DOCASTLE_LED_BLUE, DOCASTLE_LED_RED};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB docastle::MENU_LEDS[NUM_LEDS] = {
+    DOCASTLE_LED_RED, DOCASTLE_LED_BLUE, DOCASTLE_LED_YELLOW, DOCASTLE_LED_PALE,
+    DOCASTLE_LED_YELLOW, DOCASTLE_LED_BLUE, DOCASTLE_LED_RED};
 
 // blinks yellow while a credit waits for START
 void docastle::gameLeds(CRGB *leds) {
@@ -509,7 +506,7 @@ void docastle::gameLeds(CRGB *leds) {
     fill_solid(leds, NUM_LEDS, DOCASTLE_LED_YELLOW);
     return;
   }
-  menuLeds(leds);
+  ledShow(leds, MENU_LEDS);
 }
 #endif
 

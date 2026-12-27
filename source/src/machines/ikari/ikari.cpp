@@ -477,20 +477,17 @@ void GAME_IRAM HAL_HOT_CODE ikari::render_row(short row) {
 
 #ifdef LED_PIN
 // game colors: Ralf's red, olive drab, jungle green, Clark's blue, blasts
-static const CRGB IKARI_LED_RED = CRGB(0xd00808);
-static const CRGB IKARI_LED_OLIVE = CRGB(0x585808);
-static const CRGB IKARI_LED_JUNGLE = CRGB(0x10a018);
-static const CRGB IKARI_LED_BLUE = CRGB(0x1030d0);
-static const CRGB IKARI_LED_MUZZLE = CRGB(0xffc020);
-static const CRGB IKARI_LED_BLAST = CRGB(0xff5000);
+static constexpr CRGB IKARI_LED_RED = CRGB(0xd00808);
+static constexpr CRGB IKARI_LED_OLIVE = CRGB(0x585808);
+static constexpr CRGB IKARI_LED_JUNGLE = CRGB(0x10a018);
+static constexpr CRGB IKARI_LED_BLUE = CRGB(0x1030d0);
+static constexpr CRGB IKARI_LED_MUZZLE = CRGB(0xffc020);
+static constexpr CRGB IKARI_LED_BLAST = CRGB(0xff5000);
 static const int LED_CENTER = NUM_LEDS / 2;
 
 // red player left, jungle in the middle, blue player right
-void ikari::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {IKARI_LED_RED,    IKARI_LED_OLIVE, IKARI_LED_JUNGLE, IKARI_LED_JUNGLE,
-                                           IKARI_LED_JUNGLE, IKARI_LED_OLIVE, IKARI_LED_BLUE};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB ikari::MENU_LEDS[NUM_LEDS] = {IKARI_LED_RED,    IKARI_LED_OLIVE, IKARI_LED_JUNGLE, IKARI_LED_JUNGLE,
+                                         IKARI_LED_JUNGLE, IKARI_LED_OLIVE, IKARI_LED_BLUE};
 
 // player died: red blinks, then fades out
 static void deathLeds(CRGB *leds, uint8_t left) {
@@ -547,7 +544,7 @@ void ikari::gameLeds(CRGB *leds) {
   }
 
   // jungle breathes, period 128 frames
-  menuLeds(leds);
+  ledShow(leds, MENU_LEDS);
   const uint8_t t = led_frame & 0x7f;
   const uint8_t level = 128 + 2 * (t < 64 ? t : 127 - t);
   for (int i = 1; i < NUM_LEDS - 1; i++) {

@@ -453,23 +453,13 @@ const Logo &mooncresta::logo(void) {
 
 #ifdef LED_PIN
 void mooncresta::gameLeds(CRGB *leds) {
-  static char sub_cnt = 0;
-  if(sub_cnt++ == 32) {
-    sub_cnt = 0;
-    static char led = 0;
-    char il = (led < NUM_LEDS) ? led : ((2 * NUM_LEDS - 2) - led);
-    for(char c = 0; c < NUM_LEDS; c++) {
-      if(c == il) leds[c] = LED_YELLOW;
-      else        leds[c] = LED_BLUE;
-    }
-    led = (led + 1) % (2 * NUM_LEDS - 2);
-  }
+  static constexpr LedDotFx DOT = {33, LedPath::BOUNCE, LED_YELLOW, LED_BLACK,
+                                   {LED_BLUE, LED_BLUE, LED_BLUE, LED_BLUE,
+                                    LED_BLUE, LED_BLUE, LED_BLUE}};
+  ledDot(leds, led_state, DOT);
 }
 
-void mooncresta::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[7] = {LED_YELLOW, LED_BLUE, LED_GREEN, LED_WHITE, LED_GREEN, LED_BLUE, LED_YELLOW};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB mooncresta::MENU_LEDS[NUM_LEDS] = {LED_YELLOW, LED_BLUE, LED_GREEN, LED_WHITE, LED_GREEN, LED_BLUE, LED_YELLOW};
 #endif
 
 

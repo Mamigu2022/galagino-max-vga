@@ -27,25 +27,18 @@ const Logo &wboy::logo(void) {
 
 #ifdef LED_PIN
 // from logos/wboy.png: red letters, pink face, dark red shade
-static const CRGB WBOY_LED_A = CRGB(0xef0000);
-static const CRGB WBOY_LED_B = CRGB(0xf296a8);
-static const CRGB WBOY_LED_C = CRGB(0x6d0000);
-static const CRGB WBOY_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB WBOY_LED_A = CRGB(0xef0000);
+static constexpr CRGB WBOY_LED_B = CRGB(0xf296a8);
+static constexpr CRGB WBOY_LED_C = CRGB(0x6d0000);
+static constexpr CRGB WBOY_LED_HIT = CRGB(0xffffff);
 
-void wboy::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      WBOY_LED_C, WBOY_LED_B, WBOY_LED_A, WBOY_LED_A,
-      WBOY_LED_A, WBOY_LED_B, WBOY_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB wboy::MENU_LEDS[NUM_LEDS] = {
+    WBOY_LED_C, WBOY_LED_B, WBOY_LED_A, WBOY_LED_A,
+    WBOY_LED_A, WBOY_LED_B, WBOY_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void wboy::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, WBOY_LED_HIT);
+  ledSolidIf(leds, collided(), WBOY_LED_HIT, MENU_LEDS);
 }
 #endif
 

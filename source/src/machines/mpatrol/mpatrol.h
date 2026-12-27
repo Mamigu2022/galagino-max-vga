@@ -55,7 +55,7 @@ public:
   void render_row(short row) override;
   static const Logo &logo(void) { return mpatrol_logo; }
 #ifdef LED_PIN
-  static void menuLeds(CRGB *leds);
+  static const CRGB MENU_LEDS[NUM_LEDS];
   void gameLeds(CRGB *leds) override;
 #endif
 
@@ -98,7 +98,6 @@ private:
   uint8_t ay_regs[2][16];
   int nmi_cycle_cnt;
 #ifdef LED_PIN
-  uint8_t led_frame = 0;
 #endif
 
   // Cached: hot path reads these per access; data() checks the cache on every call.

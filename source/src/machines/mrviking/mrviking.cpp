@@ -25,25 +25,18 @@ const Logo &mrviking::logo(void) {
 
 #ifdef LED_PIN
 // from logos/mrviking.png: orange and yellow letters, dark gold shade
-static const CRGB MRVIKING_LED_A = CRGB(0xffbd00);
-static const CRGB MRVIKING_LED_B = CRGB(0xeee02c);
-static const CRGB MRVIKING_LED_C = CRGB(0xc09a1c);
-static const CRGB MRVIKING_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB MRVIKING_LED_A = CRGB(0xffbd00);
+static constexpr CRGB MRVIKING_LED_B = CRGB(0xeee02c);
+static constexpr CRGB MRVIKING_LED_C = CRGB(0xc09a1c);
+static constexpr CRGB MRVIKING_LED_HIT = CRGB(0xffffff);
 
-void mrviking::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      MRVIKING_LED_C, MRVIKING_LED_B, MRVIKING_LED_A, MRVIKING_LED_A,
-      MRVIKING_LED_A, MRVIKING_LED_B, MRVIKING_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB mrviking::MENU_LEDS[NUM_LEDS] = {
+    MRVIKING_LED_C, MRVIKING_LED_B, MRVIKING_LED_A, MRVIKING_LED_A,
+    MRVIKING_LED_A, MRVIKING_LED_B, MRVIKING_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void mrviking::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, MRVIKING_LED_HIT);
+  ledSolidIf(leds, collided(), MRVIKING_LED_HIT, MENU_LEDS);
 }
 #endif
 

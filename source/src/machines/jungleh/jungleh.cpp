@@ -31,22 +31,15 @@ const Logo &jungleh::logo(void) {
 
 #ifdef LED_PIN
 // logo colors (logos/jungleh.png): white letters
-static const CRGB JUNGLEH_LED_WHITE(0xffffff), JUNGLEH_LED_DARK(0x303030);
+static constexpr CRGB JUNGLEH_LED_WHITE(0xffffff), JUNGLEH_LED_DARK(0x303030);
 
-void jungleh::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      JUNGLEH_LED_DARK, JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE,
-      JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE, JUNGLEH_LED_DARK};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB jungleh::MENU_LEDS[NUM_LEDS] = {
+    JUNGLEH_LED_DARK, JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE,
+    JUNGLEH_LED_WHITE, JUNGLEH_LED_WHITE, JUNGLEH_LED_DARK};
 
 // bright while FIRE (jump, stab) is held
 void jungleh::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & BUTTON_FIRE) {
-    fill_solid(leds, NUM_LEDS, JUNGLEH_LED_WHITE);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & BUTTON_FIRE, JUNGLEH_LED_WHITE, MENU_LEDS);
 }
 #endif
 

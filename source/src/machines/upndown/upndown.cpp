@@ -22,25 +22,18 @@ const Logo &upndown::logo(void) {
 
 #ifdef LED_PIN
 // from logos/upndown.png: yellow letters, green outline, navy shadow
-static const CRGB UPNDOWN_LED_A = CRGB(0xedcb0b);
-static const CRGB UPNDOWN_LED_B = CRGB(0x157360);
-static const CRGB UPNDOWN_LED_C = CRGB(0x192049);
-static const CRGB UPNDOWN_LED_HIT = CRGB(0xffffff);
+static constexpr CRGB UPNDOWN_LED_A = CRGB(0xedcb0b);
+static constexpr CRGB UPNDOWN_LED_B = CRGB(0x157360);
+static constexpr CRGB UPNDOWN_LED_C = CRGB(0x192049);
+static constexpr CRGB UPNDOWN_LED_HIT = CRGB(0xffffff);
 
-void upndown::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      UPNDOWN_LED_C, UPNDOWN_LED_B, UPNDOWN_LED_A, UPNDOWN_LED_A,
-      UPNDOWN_LED_A, UPNDOWN_LED_B, UPNDOWN_LED_C};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB upndown::MENU_LEDS[NUM_LEDS] = {
+    UPNDOWN_LED_C, UPNDOWN_LED_B, UPNDOWN_LED_A, UPNDOWN_LED_A,
+    UPNDOWN_LED_A, UPNDOWN_LED_B, UPNDOWN_LED_C};
 
 // white while the collision hardware reports a hit, else the menu colors
 void upndown::gameLeds(CRGB *leds) {
-  if (!collided()) {
-    menuLeds(leds);
-    return;
-  }
-  fill_solid(leds, NUM_LEDS, UPNDOWN_LED_HIT);
+  ledSolidIf(leds, collided(), UPNDOWN_LED_HIT, MENU_LEDS);
 }
 #endif
 

@@ -65,7 +65,7 @@ public:
   void render_row(short row) override;
   static const Logo &logo(void) { return gberet_logo; }
 #ifdef LED_PIN
-  static void menuLeds(CRGB *leds);
+  static const CRGB MENU_LEDS[NUM_LEDS];
   void gameLeds(CRGB *leds) override;
 #endif
 
@@ -96,7 +96,6 @@ private:
 
 protected:
 #ifdef LED_PIN
-  uint8_t led_frame = 0;  // gameLeds() blink counter
 #endif
   const unsigned char *rom_ptr = nullptr;
   const unsigned short (*tile_cmap)[16];

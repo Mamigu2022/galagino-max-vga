@@ -175,24 +175,17 @@ void GAME_IRAM arkanoid::blit_sprite(short row, const uint8_t *s) {
 
 #ifdef LED_PIN
 // from logos/arkanoid.png: red outline, salmon and white letters
-static const CRGB ARKANOID_LED_A = CRGB(0x9a2e27);
-static const CRGB ARKANOID_LED_B = CRGB(0xe78c79);
-static const CRGB ARKANOID_LED_C = CRGB(0xfffdfc);
+static constexpr CRGB ARKANOID_LED_A = CRGB(0x9a2e27);
+static constexpr CRGB ARKANOID_LED_B = CRGB(0xe78c79);
+static constexpr CRGB ARKANOID_LED_C = CRGB(0xfffdfc);
 
-void arkanoid::menuLeds(CRGB *leds) {
-  static const CRGB menu_leds[NUM_LEDS] = {
-      ARKANOID_LED_A, ARKANOID_LED_B, ARKANOID_LED_C, ARKANOID_LED_C,
-      ARKANOID_LED_C, ARKANOID_LED_B, ARKANOID_LED_A};
-  memcpy(leds, menu_leds, NUM_LEDS * sizeof(CRGB));
-}
+const CRGB arkanoid::MENU_LEDS[NUM_LEDS] = {
+    ARKANOID_LED_A, ARKANOID_LED_B, ARKANOID_LED_C, ARKANOID_LED_C,
+    ARKANOID_LED_C, ARKANOID_LED_B, ARKANOID_LED_A};
 
 // FIRE (launch / laser) flashes white, else the menu colors
 void arkanoid::gameLeds(CRGB *leds) {
-  if (input->buttons_get() & BUTTON_FIRE) {
-    fill_solid(leds, NUM_LEDS, ARKANOID_LED_C);
-    return;
-  }
-  menuLeds(leds);
+  ledSolidIf(leds, input->buttons_get() & BUTTON_FIRE, ARKANOID_LED_C, MENU_LEDS);
 }
 #endif
 
