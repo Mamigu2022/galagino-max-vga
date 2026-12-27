@@ -14,8 +14,8 @@
 // from the encoded picture or one repeated word (blank, black lines): 13 KB
 // instead of 38 KB of whole lines. When lane 0's body finishes, its IRQ
 // requeues the finished pair of every lane to the line two ahead: a whole
-// line (8000 cycles) of slack. Rows of the 1.5x picture repeat, or blend
-// for machines with useRowBlend() (~1.5 ms more IRQ time a frame).
+// line (8000 cycles) of slack. Rows of the 1.5x picture repeat, encoded once
+// (PictureBuffers), or blend for machines with useRowBlend().
 #ifdef HAL_RP2350
 #include "../../../config.h"  // the board profile selects the backend
 #ifdef HAL_VIDEO_DVI_PIO
@@ -70,25 +70,39 @@ struct SioEncoder {
   __attribute__((always_inline)) void start() {
     sio_hw->tmds_ctrl = SIO_RGB565_2X | SIO_TMDS_CTRL_CLEAR_BALANCE_BITS;
   }
+  // Assembly: low registers and store pairs, 30 instead of 70 code bytes.
+  // Code and data share the core's bus to the RAM, so size is time here.
   __attribute__((always_inline)) void put(uint32_t pair, uint32_t *&l0, uint32_t *&l1, uint32_t *&l2) {
-    sio_hw->tmds_wdata = pair;
-    *l0++ = sio_hw->tmds_peek_double_l0;
-    *l1++ = sio_hw->tmds_peek_double_l1;
-    *l2++ = sio_hw->tmds_pop_double_l2;
-    *l0++ = sio_hw->tmds_peek_double_l0;
-    *l1++ = sio_hw->tmds_peek_double_l1;
-    *l2++ = sio_hw->tmds_pop_double_l2;
+    register uint32_t r0 __asm__("r0") = pair;
+    __asm__ volatile(
+        "str   r0, [%[tmds]]\n"
+        "ldr   r0, [%[tmds], %[peek0]]\n"
+        "ldr   r2, [%[tmds], %[peek1]]\n"
+        "ldr   r4, [%[tmds], %[pop2]]\n"  // on to the second pixel, all lanes
+        "ldr   r1, [%[tmds], %[peek0]]\n"
+        "ldr   r3, [%[tmds], %[peek1]]\n"
+        "ldr   r5, [%[tmds], %[pop2]]\n"
+        "stmia %[l0]!, {r0, r1}\n"
+        "stmia %[l1]!, {r2, r3}\n"
+        "stmia %[l2]!, {r4, r5}\n"
+        : "+r"(r0), [l0] "+r"(l0), [l1] "+r"(l1), [l2] "+r"(l2)
+        : [tmds] "l"(&sio_hw->tmds_wdata),
+          [peek0] "I"(SIO_TMDS_PEEK_DOUBLE_L0_OFFSET - SIO_TMDS_WDATA_OFFSET),
+          [peek1] "I"(SIO_TMDS_PEEK_DOUBLE_L1_OFFSET - SIO_TMDS_WDATA_OFFSET),
+          [pop2] "I"(SIO_TMDS_POP_DOUBLE_L2_OFFSET - SIO_TMDS_WDATA_OFFSET)
+        : "r1", "r2", "r3", "r4", "r5", "memory");
   }
 };
 
 // Lane words of the lines on air. Every line carries its own data island,
 // so no header serves two queued lines: blank headers per vsync level and
 // channel pair, active headers (black and picture lines) per pair. A pair's
-// buffers are free once its IRQ fires: the other pair is sending its own.
+// headers are free once its IRQ fires: the other pair is sending its own.
 // The repeated body words are read by DMA, so they live in RAM.
 LaneHeader blank_hdr[2][2];        // [vsync pulse][pair]
 LaneHeader active_hdr[2];          // [pair]
-LaneBody line_buf[2];              // [pair]: picture lines
+LaneBody line_buf[2];              // picture lines, shared by both pairs
+pio::PictureBuffers pictures;      // the line_buf each line sends
 uint32_t blank_word[2][LANES];     // [vsync pulse]: blank line body
 uint32_t black_word[LANES];        // border and black line body
 uint16_t built_width[2];           // picture words line_buf holds
@@ -159,6 +173,13 @@ HAL_FAST_CODE void writeIsland(LaneHeader &out, Held &held, uint32_t scanline) {
 }
 #endif
 
+// The picture row(s) of `l` into `out`. Not inlined: the IRQ handler's own
+// variables would push the row pointers out of the registers (15 % slower).
+__attribute__((noinline)) HAL_FAST_CODE void encodePicture(LaneBody &out, const DviVideo::Line &l) {
+  SioEncoder enc;
+  pio::encodeRow(out, l.a, l.q ? l.b : nullptr, l.width, l.flip, enc);
+}
+
 // The sources of `line` (0 .. V_TOTAL - 1) for DMA channel pair `c`.
 HAL_FAST_CODE LineSource buildLine(uint32_t line, uint32_t c) {
   if (line < V_BLANK) {
@@ -184,12 +205,15 @@ HAL_FAST_CODE LineSource buildLine(uint32_t line, uint32_t c) {
     return {&active_hdr[c], nullptr, black_word};
   }
 
-  pio::clearBorder(line_buf[c], built_width[c], l.width);
-  built_width[c] = l.width;
-  SioEncoder enc;
-  pio::encodeRow(line_buf[c], l.a, l.q ? l.b : nullptr, l.width, l.flip, enc);
+  const bool encode = pictures.next(active, l.a, l.q, l.width, l.flip);
+  const uint32_t b = pictures.index();
+  if (encode) {
+    pio::clearBorder(line_buf[b], built_width[b], l.width);
+    built_width[b] = l.width;
+    encodePicture(line_buf[b], l);
+  }
   DviVideo::lineDone(l, active);
-  return {&active_hdr[c], &line_buf[c], nullptr};
+  return {&active_hdr[c], &line_buf[b], nullptr};
 }
 
 // Re-arm pair `c` of `lane` (idle) without triggering it: the chain does.

@@ -345,6 +345,80 @@ void test_put_packet_matches_island(void) {
   }
 }
 
+// lane words of any packet equal the HSTX words split into lanes
+void test_lane_island_matches_hstx(void) {
+  uint32_t rnd = 0x2545f491;
+  for (uint32_t n = 0; n < 2000; n++) {
+    hal::hdmi::Packet p;
+    uint8_t *bytes = (uint8_t *)&p;
+    for (uint32_t i = 0; i < sizeof(p); i++) {
+      rnd ^= rnd << 13;
+      rnd ^= rnd >> 17;
+      rnd ^= rnd << 5;
+      bytes[i] = (uint8_t)rnd;
+    }
+    const VSync v = n % 2 ? VSync::PULSE : VSync::OFF;
+    uint32_t raw[hal::hdmi::ISLAND_WORDS];
+    hal::hdmi::encodeIsland(raw, p, v);
+    LaneIsland want;
+    hal::tmds::splitLanes(raw, hal::hdmi::ISLAND_WORDS, want[0], want[1], want[2]);
+
+    LaneIsland island;
+    laneIsland(island, p, v);
+    for (uint32_t lane = 0; lane < LANES; lane++) {
+      TEST_ASSERT_EQUAL_HEX32_ARRAY(want[lane], island[lane], ISLAND_LANE_WORDS);
+    }
+  }
+}
+
+// rows of a 1.5x picture without blending, line by line: a repeated row is
+// not encoded again, and an encode never hits the buffer on air
+void test_picture_buffers_repeat_rows(void) {
+  static const uint32_t ROWS = 288, PICTURE_LINES = 432, WIDTH = 256;
+  static uint16_t frame[ROWS];
+  PictureBuffers buffers;
+  uint32_t encoded = 0;
+  const uint16_t *held[2] = {nullptr, nullptr}; // row in each buffer
+  uint32_t on_air = 2;
+  for (uint32_t line = 0; line < PICTURE_LINES; line++) {
+    uint32_t q;
+    const uint16_t *row = &frame[hal::dvi::scaleRow(line, ROWS, PICTURE_LINES, &q)];
+    const bool encode = buffers.next(line, row, 0, WIDTH, Mirror::OFF);
+    const uint32_t b = buffers.index();
+    if (encode) {
+      TEST_ASSERT_NOT_EQUAL(on_air, b);
+      held[b] = row;
+      encoded++;
+    }
+    TEST_ASSERT_EQUAL_PTR(row, held[b]);
+    on_air = b;
+  }
+  TEST_ASSERT_EQUAL_UINT32(ROWS, encoded);
+}
+
+// a blended line is its own: neither side of it is reused
+void test_picture_buffers_blend(void) {
+  static uint16_t row[1];
+  PictureBuffers buffers;
+  TEST_ASSERT_TRUE(buffers.next(10, row, 0, 256, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(11, row, 2, 256, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(12, row, 0, 256, Mirror::OFF));
+  TEST_ASSERT_FALSE(buffers.next(13, row, 0, 256, Mirror::OFF));
+}
+
+// the same row in the next frame, or after a black line, holds new pixels;
+// a width or mirror change shows at once
+void test_picture_buffers_encode_again(void) {
+  static uint16_t row[1];
+  PictureBuffers buffers;
+  TEST_ASSERT_TRUE(buffers.next(24, row, 0, 256, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(24, row, 0, 256, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(26, row, 0, 256, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(27, row, 0, 224, Mirror::OFF));
+  TEST_ASSERT_TRUE(buffers.next(28, row, 0, 224, Mirror::ON));
+  TEST_ASSERT_FALSE(buffers.next(29, row, 0, 224, Mirror::ON));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_header_matches_line);
@@ -359,8 +433,12 @@ int main(int, char **) {
   RUN_TEST(test_lane_line_clears_full_border);
   RUN_TEST(test_lane_line_clears_to_zero_width);
   RUN_TEST(test_put_packet_matches_island);
+  RUN_TEST(test_lane_island_matches_hstx);
   RUN_TEST(test_finished_buffer_expected);
   RUN_TEST(test_finished_buffer_follows_hardware);
   RUN_TEST(test_finished_buffer_spurious);
+  RUN_TEST(test_picture_buffers_repeat_rows);
+  RUN_TEST(test_picture_buffers_blend);
+  RUN_TEST(test_picture_buffers_encode_again);
   return UNITY_END();
 }

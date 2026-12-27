@@ -44,24 +44,61 @@ typedef uint32_t LaneIsland[LANES][ISLAND_LANE_WORDS];
 
 static inline HAL_FAST_CODE void putIsland(LaneHeader &out, const LaneIsland &island) {
   for (uint32_t lane = 0; lane < LANES; lane++) {
+#pragma GCC unroll 6
     for (uint32_t i = 0; i < ISLAND_LANE_WORDS; i++) {
       out[lane][ISLAND_CLOCK / 2 + i] = island[lane][i];
     }
   }
 }
 
+// Nibbles of a lane at two clocks from byte i of the four subpackets
+// (subpacket k in byte k): its bits 0 and 2 at bit k and k + 4. The
+// multiply gathers bits 8k and 8k + 4 in the top byte, without carries.
+static inline HAL_FAST_CODE uint32_t islandPair(uint32_t v) {
+  const uint32_t bits = v & 0x05050505u;
+  return (((bits | (bits << 2)) & 0x11111111u) * 0x01020408u) >> 24;
+}
+
+// hdmi::encodeIsland() straight into lane words: the IRQ sends a sample
+// packet every 2-3 lines.
+static inline HAL_FAST_CODE void encodeLanes(uint32_t *l0, uint32_t *l1, uint32_t *l2, const hdmi::Packet &p,
+                                             hdmi::VSync vsync) {
+  using hdmi::TERC4_PAIR;
+  const uint32_t hv = vsync == hdmi::VSync::PULSE ? 0 : 0x22;  // sync levels at both clocks
+  const uint32_t end = ISLAND_LANE_WORDS - 1;
+  l0[0] = l0[end] = TERC4_PAIR[0xcc | hv];
+  l1[0] = l1[end] = l2[0] = l2[end] = tmds::lanePair(hdmi::DATA_GUARD_BAND, hdmi::DATA_GUARD_BAND);
+
+  // lane 0: two header bits a word, bit 3 marks every clock but the first
+  const uint32_t header[4] = {TERC4_PAIR[0x88 | hv], TERC4_PAIR[0x8c | hv], TERC4_PAIR[0xc8 | hv],
+                              TERC4_PAIR[0xcc | hv]};
+  uint32_t h = p.header[0] | (p.header[1] << 8) | (p.header[2] << 16) | ((uint32_t)p.header[3] << 24);
+  l0[1] = TERC4_PAIR[0x80 | hv | ((h & 1) << 2) | ((h & 2) << 5)];
+  for (uint32_t w = 2; w < end; w++) {
+    h >>= 2;
+    l0[w] = header[h & 3];
+  }
+
+  // lanes 1 and 2: even and odd bits of the subpacket bytes
+  l1++;
+  l2++;
+  for (uint32_t i = 0; i < 8; i++) {
+    const uint32_t v = p.sub[0][i] | (p.sub[1][i] << 8) | (p.sub[2][i] << 16) | ((uint32_t)p.sub[3][i] << 24);
+    *l1++ = TERC4_PAIR[islandPair(v)];
+    *l2++ = TERC4_PAIR[islandPair(v >> 1)];
+    *l1++ = TERC4_PAIR[islandPair(v >> 4)];
+    *l2++ = TERC4_PAIR[islandPair(v >> 5)];
+  }
+}
+
 // A packet encoded straight into the island slot (sample packets, IRQ).
 static inline HAL_FAST_CODE void putPacket(LaneHeader &out, const hdmi::Packet &p, hdmi::VSync v) {
-  uint32_t raw[hdmi::ISLAND_WORDS];
-  hdmi::encodeIsland(raw, p, v);
   const uint32_t at = ISLAND_CLOCK / 2;
-  tmds::splitLanes(raw, hdmi::ISLAND_WORDS, out[0] + at, out[1] + at, out[2] + at);
+  encodeLanes(out[0] + at, out[1] + at, out[2] + at, p, v);
 }
 
 static inline void laneIsland(LaneIsland &out, const hdmi::Packet &p, hdmi::VSync v) {
-  uint32_t raw[hdmi::ISLAND_WORDS];
-  hdmi::encodeIsland(raw, p, v);
-  tmds::splitLanes(raw, hdmi::ISLAND_WORDS, out[0], out[1], out[2]);
+  encodeLanes(out[0], out[1], out[2], p, v);
 }
 
 // HSTX raw word of header clock `x`: sync, and with `null` (HDMI) the data
@@ -144,15 +181,54 @@ static inline HAL_FAST_CODE void encodeRow(LaneBody &out, const uint16_t *a, con
     return;
   }
   if (b) {
+#pragma GCC unroll 4
     for (uint32_t x = 0; x < width; x += 2) {
       enc.put(dvi::avgPair(dvi::pairAt(a, x), dvi::pairAt(b, x)), l0, l1, l2);
     }
     return;
   }
+#pragma GCC unroll 4
   for (uint32_t x = 0; x < width; x += 2) {
     enc.put(dvi::pairAt(a, x), l0, l1, l2);
   }
 }
+
+// Which of the two picture buffers a line sends. A line that repeats the row
+// above sends that line's buffer again instead of encoding the same pixels:
+//
+//   line     n     n+1   n+2   n+3
+//   row      A     A     B     C        encoded once each
+//   buffer   0     0     1     0
+//
+// A new row goes to the buffer the line before does not use: that line is
+// still on air while this one is built.
+class PictureBuffers {
+public:
+  // Moves on to picture line `line` showing row `a` (`weight` != 0: blended
+  // with the next one, never repeated). True: encode it into index().
+  __attribute__((always_inline)) bool next(uint32_t line, const uint16_t *a, uint32_t weight, uint32_t width,
+                                           dvi::Mirror flip) {
+    const bool repeats = weight == 0 && a == row && line == last + 1 && width == row_width && flip == row_flip;
+    last = line;
+    if (repeats) {
+      return false;
+    }
+    row = weight ? nullptr : a;
+    row_width = width;
+    row_flip = flip;
+    buffer ^= 1u;
+    return true;
+  }
+
+  __attribute__((always_inline)) uint32_t index() const { return buffer; }
+
+private:
+  const uint16_t *row = nullptr; // in the buffer, nullptr: none or blended
+  uint32_t last = 0;             // line of the last call
+  uint32_t row_width = 0;
+  uint32_t buffer = 0;
+  dvi::Mirror row_flip = dvi::Mirror::OFF;
+};
 
 const uint32_t NO_BUFFER = 2;
 

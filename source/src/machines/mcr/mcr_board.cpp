@@ -42,7 +42,7 @@ void mcrBoard::start() {
   selectCpu(0, maps[0]);
 }
 
-unsigned char mcrBoard::inZ80(unsigned short Port) {
+unsigned char HAL_HOT_CODE mcrBoard::inZ80(unsigned short Port) {
   const uint8_t p = Port & 0xff;
   if ((p & 0xf0) == PORT_CTC) {
     return ctc.read(p & 3);
@@ -57,7 +57,7 @@ unsigned char mcrBoard::inZ80(unsigned short Port) {
 }
 
 // writes 00-07 (SSIO outputs: coin meters, flip, lamps) and e0/e8 are ignored
-void mcrBoard::outZ80(unsigned short Port, unsigned char Value) {
+void HAL_HOT_CODE mcrBoard::outZ80(unsigned short Port, unsigned char Value) {
   const uint8_t p = Port & 0xff;
   if ((p & 0xfc) == PORT_LATCH) {
     ssio.latch(p & 3, Value);
@@ -85,7 +85,7 @@ static uint16_t rgb565(uint16_t c9) {
 }
 
 // Latch what render reads where MAME draws (VIDEO_UPDATE_BEFORE_VBLANK of
-// the 30 Hz frame, right before trg3).
+// the 30 Hz frame, as trg3 is due).
 void mcrBoard::publish_video() {
   vblank.publish([this](VideoState &s) {
     memcpy(s.tiles, memory + MCR_MEM_VIDEO, sizeof(s.tiles));
@@ -96,10 +96,9 @@ void mcrBoard::publish_video() {
   });
 }
 
-void mcrBoard::run_frame(void) {
+void HAL_HOT_CODE mcrBoard::run_frame(void) {
   ctc.trigger(CTC_VBLANK);
   if (!odd_field) {
-    publish_video();
     ctc.trigger(CTC_FRAME);
   }
   odd_field = !odd_field;
@@ -146,6 +145,11 @@ void mcrBoard::run_frame(void) {
     ssio.run(cpu[1], (slice + 1) * SOUND_CYCLES / SLICES - slice * SOUND_CYCLES / SLICES);
   }
   selectCpu(0, maps[0]);
+
+  // not at the start of the next frame: the video core reads then
+  if (!odd_field) {
+    publish_video();
+  }
 }
 
 // ── video core ──
