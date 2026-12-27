@@ -53,7 +53,9 @@ signature. Portable code includes only `hal/hal.h` (and `hal_attr.h`). Backend s
   default, HAL_AUDIO_NULL gives plain silent DVI). Combinations: config_check.h.
 
 ## Video (`video.h`, not in `hal.h`)
-`hal::Video` is the backend class (`SpiTftVideo`, `DviHstxVideo`, `NullVideo`). Strips are
+`hal::Video` is the backend class (`SpiTftVideo`, `DviVideo`, `NullVideo`). `DviVideo` serves
+`HAL_VIDEO_DVI_HSTX` and `HAL_VIDEO_DVI_PIO` (RP2350-PiZero); the hardware half is
+`hal::scanout` (`rp2350/dvi/scanout.h`), one implementation per build. Strips are
 `renderWidth()` x 8 RGB565 pixels in the order the machines render them (SPI byte order).
 - `MAX_WIDTH` (compile-time): widest strip, SPI TFT and null 240, DVI 256. A property of the
   backend, not the platform. Machines read it as `hal::VIDEO_MAX_WIDTH` (`video_width.h`, no SDK
@@ -62,6 +64,8 @@ signature. Portable code includes only `hal/hal.h` (and `hal_attr.h`). Backend s
   `MAX_WIDTH`, every frame),
   `void flip(char flipY, char flipX)`, `void flipReset(char flipY, char flipX)`
 - `void setHalfRate(bool)`: the machine's preference, called every frame before `screenParts()`.
+- `void setRowBlend(bool)`: the machine's preference, every frame. Backends that scale rows
+  without blending (PIO DVI) blend them; no-op elsewhere.
 - `uint8_t screenParts() const`: 1, or 2 when a screen takes two emulation frames.
 - `void submit(const uint16_t *strip, uint32_t pixels)`: may block. A screen is 36 strips, then
   `endFrame()`: DVI drops strips past 36 until it.
@@ -71,7 +75,7 @@ signature. Portable code includes only `hal/hal.h` (and `hal_attr.h`). Backend s
   240 x 320; DVI 640 x 480 at 1x, 320 x 320 at 2x).
 - `uint8_t stripIndex(uint8_t i) const`: strip to render as the i-th of a screen. Identity where
   the panel flips (SPI TFT); DVI scans top to bottom, so a flipY machine renders strip `35 - i`.
-- Native mode (DVI only, `HAL_VIDEO_NATIVE` from `video_width.h`; `hal::VIDEO_NATIVE_W` x
+- Native mode (HSTX DVI only, `HAL_VIDEO_NATIVE` from `video_width.h`; `hal::VIDEO_NATIVE_W` x
   `VIDEO_NATIVE_H` = 640 x 480): the HDMI raster at 1x, for vector games. `setNative(width)`
   (even, <= 640, centered; `setViewport` leaves the mode, both switch at a scanout pass), then per
   screen `NATIVE_STRIPS` (60) x (`uint16_t *nativeStrip()`, render 8 rows of `width` into it,
