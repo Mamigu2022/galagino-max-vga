@@ -22,12 +22,12 @@
 #endif
 #if defined(BOARD_PICO2)
   #define HAL_BOARD_PROFILE "boards/pico2.h"
+#elif defined(BOARD_TTGOVGA32)
+  #define HAL_BOARD_PROFILE "boards/ttgovga32.h" 
 #elif defined(BOARD_FEATHER_RP2350)
   #define HAL_BOARD_PROFILE "boards/feather_rp2350.h"
 #elif defined(BOARD_PICO2W_DVI)
   #define HAL_BOARD_PROFILE "boards/pico2w_dvi.h"
-#elif defined(BOARD_WAVESHARE_RP2350_PIZERO)
-  #define HAL_BOARD_PROFILE "boards/waveshare_rp2350_pizero.h"
 #elif defined(BOARD_CYD2432S028R)
   #define HAL_BOARD_PROFILE "boards/cyd2432s028r.h"
 #elif defined(BOARD_FNK0103F)
@@ -41,15 +41,13 @@
   #define USE_PIO_CONFIG
 #endif
 
-// CONFIG_NO_LOCAL (native tests): ignore the developer's config_local.h.
-#if !defined(CONFIG_NO_LOCAL) && __has_include("config_local.h")
+#if __has_include("config_local.h")
 #include "config_local.h"
 #endif
 
 // Backend axes already chosen by a build flag or config_local.h: the profile
 // keeps its hands off them.
-#if defined(HAL_VIDEO_SPI_TFT) || defined(HAL_VIDEO_NULL) || defined(HAL_VIDEO_DVI_HSTX) || \
-    defined(HAL_VIDEO_DVI_PIO)
+#if defined(HAL_VIDEO_SPI_TFT) || defined(HAL_VIDEO_VGA) || defined(HAL_VIDEO_NULL) || defined(HAL_VIDEO_DVI_HSTX)
   #define HAL_VIDEO_CHOSEN
 #endif
 #if defined(HAL_AUDIO_ESP_DAC) || defined(HAL_AUDIO_ES8311) || defined(HAL_AUDIO_NULL) || \
@@ -59,7 +57,7 @@
 
 #if defined(HAL_BOARD_PROFILE)
   #include HAL_BOARD_PROFILE
-#elif !defined(USE_PIO_CONFIG) && defined(HAL_ESP)  // host: no board, null backends
+#elif !defined(USE_PIO_CONFIG)
   #ifdef CHEAP_YELLOW_DISPLAY_CONF
     #include "boards/cyd_manual.h"
   #else
@@ -105,12 +103,7 @@
 #define MASTER_ATTRACT_MENU_COUNTDOWN_BAR_COLOR565 0x1234  // byte-swapped RGB565 0x3412, #318294 teal blue
 #endif
 
-// menu style, default: the board profile's, else MENU_FOCUS where it runs,
-// else MENU_FLAT. Define one:
-//#define MENU_FLAT       // flat list
-//#define MENU_CYLINDER   // logos on a rotating drum
-//#define MENU_FOCUS      // 640x480 over HSTX: 1x logos, the selected one 2x
-//#define MENU_FOCUS_HALF // the same at half the size, for every display
+//#define MENU_CYLINDER   // scrolling menu: logos on a rotating drum instead of a flat list
 
 //#define COMMANDO_INVINCIBLE // cheat: Commando player never dies
 //#define COMMANDO_NO_MUSIC   // test: Commando sound effects only, no SID music
@@ -149,7 +142,7 @@
 // max possible video rate:
 // 8*224 pixels = 8*224*16 = 28672 bits
 // 2790 char rows per sec at 40Mhz = max 38 fps
-#if TFT_SPICLK < 80000000
+#if TFT_SPICLK < 80000000 && !defined(HAL_VIDEO_VGA)
   #define VIDEO_HALF_RATE
 #endif
 
@@ -165,8 +158,8 @@
 
 // audio config
 //#define SND_DIFF   	 // set to output differential audio on GPIO25 _and_ inverted on GPIO26
-#ifndef SND_RIGHT_CHANNEL // Use GPIO 25 for audio
-#define SND_LEFT_CHANNEL // Use GPIO 26 for audio
+#ifndef SND_LEFT_CHANNEL // Use GPIO 25 for audio
+#define  SND_RIGHT_CHANNEL// Use GPIO 26 for audio
 #endif
 
 #ifndef TFT_SPI_PORT
@@ -189,8 +182,7 @@
 
 // Backends neither a build flag, config_local.h nor the profile chose:
 // the platform default (ESP: panel on SPI and built-in DAC, else null).
-#if !defined(HAL_VIDEO_SPI_TFT) && !defined(HAL_VIDEO_NULL) && !defined(HAL_VIDEO_DVI_HSTX) && \
-    !defined(HAL_VIDEO_DVI_PIO)
+#if !defined(HAL_VIDEO_SPI_TFT) && !defined(HAL_VIDEO_VGA) && !defined(HAL_VIDEO_NULL) && !defined(HAL_VIDEO_DVI_HSTX)
   #if defined(HAL_ESP)
     #define HAL_VIDEO_SPI_TFT
   #else
@@ -211,21 +203,6 @@
 // BUTTON_EXTRA and BUTTON_START only follows a virtual coin.
 #if defined(BTN_COIN_PIN) || defined(GALAGINO_CONTROLLER) || defined(HAL_GAMEPAD_BT)
   #define INPUT_START_BUTTON
-#endif
-
-// DVI picture turned clockwise by 0, 90 or 270 degrees, for a monitor mounted
-// in portrait (90: top of the game at the right edge). Rotated: games at most
-// 240 wide, no native vector mode, tears on moving content.
-#ifndef DVI_ROTATE
-#define DVI_ROTATE 0
-#endif
-
-#if !defined(MENU_FLAT) && !defined(MENU_CYLINDER) && !defined(MENU_FOCUS) && !defined(MENU_FOCUS_HALF)
-  #if defined(HAL_VIDEO_DVI_HSTX) && DVI_ROTATE == 0
-    #define MENU_FOCUS
-  #else
-    #define MENU_FLAT
-  #endif
 #endif
 
 #include "hal/config_check.h"

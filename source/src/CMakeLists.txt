@@ -1,5 +1,5 @@
 # ESP-IDF build (PlatformIO framework = espidf). Everything under src/; the WiFi loader (src/net,
-# hal/wifi.cpp, hal/esp/wifi_radio.cpp) compiles to nothing without ASSETS_REMOTE.
+# hal/esp/wifi.cpp) compiles to nothing without ASSETS_REMOTE.
 # C sources first: PlatformIO's espidf builder takes C/C++ compile groups in
 # order of the first source; a .cpp first hands C-only options
 # (-Wno-old-style-declaration) to every C++ file, which -Werror rejects.
@@ -7,13 +7,21 @@ file(GLOB_RECURSE c_sources "${CMAKE_CURRENT_SOURCE_DIR}/*.c")
 file(GLOB_RECURSE cpp_sources "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
 set(app_sources ${c_sources} ${cpp_sources})
 
+# Bluetooth pad (Bluepad32 + BTstack): only the envs the root CMakeLists.txt
+# enables (GALAGINO_BLUEPAD32), empty for every other env
+set(bp_requires "")
+if(GALAGINO_BLUEPAD32)
+  set(bp_requires bluepad32 btstack)
+endif()
+
 idf_component_register(
     SRCS ${app_sources}
-    INCLUDE_DIRS "."
+    INCLUDE_DIRS "." 
     PRIV_REQUIRES
-        app_update bootloader_support esp_app_format esp_driver_dac esp_driver_gpio esp_driver_gptimer esp_driver_uart
+        app_update bootloader_support esp_app_format esp_driver_dac esp_driver_gpio
         esp_driver_i2c esp_driver_rmt esp_driver_spi esp_event esp_hw_support esp_netif
-        esp_partition esp_rom esp_system esp_timer esp_wifi heap lwip spi_flash)
+        esp_partition esp_rom esp_system esp_timer esp_wifi heap lwip spi_flash
+        ${bp_requires})
 
 # IDF builds every component with -fno-jump-tables (jump tables in flash would
 # break code that runs with the flash cache off). The CPU cores' opcode
